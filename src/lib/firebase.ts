@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
+  OAuthProvider,
   getAuth,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -17,6 +18,8 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+export const microsoftProvider = new OAuthProvider('microsoft.com');
+microsoftProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -82,6 +85,10 @@ export async function testConnection(): Promise<void> {
 
 export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
+}
+
+export async function signInWithMicrosoft() {
+  return signInWithPopup(auth, microsoftProvider);
 }
 
 export async function signOutUser() {

@@ -79,8 +79,24 @@ export interface Translations {
   lookupExistingHint: string;
   continueWithGoogle: string;
   signingInGoogle: string;
+  continueWithMicrosoft: string;
+  signingInMicrosoft: string;
+  microsoftSignInError: string;
+  microsoftNotEnabled: string;
   orUseEmailOtp: string;
   googleSignInError: string;
+  methodAuthenticator: string;
+  authSetupTab: string;
+  authExistingTab: string;
+  authContactLabel: string;
+  authContactPlaceholder: string;
+  authStartSetup: string;
+  authScanQrHint: string;
+  authCopyKey: string;
+  authKeyCopied: string;
+  authEnterCodeLabel: string;
+  authVerifyBtn: string;
+  authMemoryNote: string;
   // Reasons
   reasons: Record<ServiceReason, { title: string; subtitle: string; group: 'issuing' | 'info' }>;
   // Statuses
@@ -228,8 +244,24 @@ const EN: Translations = {
   lookupExistingHint: 'Verify the same mobile or email to reconnect to your active token.',
   continueWithGoogle: 'Continue with Gmail / Google',
   signingInGoogle: 'Opening Google sign-in...',
+  continueWithMicrosoft: 'Continue with Microsoft',
+  signingInMicrosoft: 'Opening Microsoft sign-in...',
+  microsoftSignInError: 'Microsoft sign-in was cancelled or blocked. Please try again.',
+  microsoftNotEnabled: 'Microsoft sign-in is not enabled yet. Turn it on in Firebase Console → Authentication → Sign-in method → Microsoft.',
   orUseEmailOtp: 'or verify with email code',
   googleSignInError: 'Google sign-in was cancelled or blocked. Please try again or use an email code.',
+  methodAuthenticator: 'Authenticator',
+  authSetupTab: 'First-time setup',
+  authExistingTab: 'Already set up',
+  authContactLabel: 'Email or mobile number',
+  authContactPlaceholder: 'name@example.com or +1 555 019 4829',
+  authStartSetup: 'Generate Authenticator QR',
+  authScanQrHint: 'Scan with Google Authenticator or Microsoft Authenticator, then enter the 6-digit code.',
+  authCopyKey: 'Copy setup key',
+  authKeyCopied: 'Copied',
+  authEnterCodeLabel: '6-digit Authenticator code',
+  authVerifyBtn: 'Verify Authenticator code',
+  authMemoryNote: 'Works with both Google Authenticator and Microsoft Authenticator.',
   reasons: {
     new_id: { title: 'New ID Card', subtitle: 'First-time application & biometric capture', group: 'issuing' },
     renewal: { title: 'ID Card Renewal', subtitle: 'Renew an expiring or expired ID card', group: 'issuing' },
@@ -390,8 +422,24 @@ const AR: Translations = {
   lookupExistingHint: 'تحقق بنفس الرقم أو البريد لاستعادة تذكرتك النشطة.',
   continueWithGoogle: 'المتابعة باستخدام Gmail / Google',
   signingInGoogle: 'جاري فتح تسجيل الدخول...',
+  continueWithMicrosoft: 'المتابعة باستخدام Microsoft',
+  signingInMicrosoft: 'جاري فتح حساب Microsoft...',
+  microsoftSignInError: 'تم إلغاء تسجيل الدخول عبر Microsoft. يرجى المحاولة مرة أخرى.',
+  microsoftNotEnabled: 'لم يتم تفعيل تسجيل الدخول عبر Microsoft بعد في Firebase Console → Authentication → Sign-in method.',
   orUseEmailOtp: 'أو التحقق برمز البريد الإلكتروني',
   googleSignInError: 'تم إلغاء تسجيل الدخول عبر Google. حاول مرة أخرى أو استخدم رمز البريد.',
+  methodAuthenticator: 'تطبيق المصادقة',
+  authSetupTab: 'إعداد أول مرة',
+  authExistingTab: 'مُفعّل مسبقاً',
+  authContactLabel: 'البريد الإلكتروني أو رقم الجوال',
+  authContactPlaceholder: 'name@example.com أو +971 50 123 4567',
+  authStartSetup: 'إنشاء رمز QR للمصادقة',
+  authScanQrHint: 'امسح الرمز عبر Google Authenticator أو Microsoft Authenticator ثم أدخل الرمز المكون من 6 أرقام.',
+  authCopyKey: 'نسخ المفتاح',
+  authKeyCopied: 'تم النسخ',
+  authEnterCodeLabel: 'رمز تطبيق المصادقة (6 أرقام)',
+  authVerifyBtn: 'تحقق من رمز المصادقة',
+  authMemoryNote: 'يعمل مع Google Authenticator و Microsoft Authenticator.',
   reasons: {
     new_id: { title: 'بطاقة هوية جديدة', subtitle: 'إصدار لأول مرة وأخذ البصمات', group: 'issuing' },
     renewal: { title: 'تجديد البطاقة', subtitle: 'تجديد بطاقة قاربت على الانتهاء أو منتهية', group: 'issuing' },
@@ -498,8 +546,24 @@ const ES: Translations = {
   ...EN,
   continueWithGoogle: 'Continuar con Gmail / Google',
   signingInGoogle: 'Abriendo Google...',
+  continueWithMicrosoft: 'Continuar con Microsoft',
+  signingInMicrosoft: 'Abriendo Microsoft...',
+  microsoftSignInError: 'Se canceló el inicio con Microsoft. Intenta de nuevo.',
+  microsoftNotEnabled: 'Microsoft no está habilitado todavía en Firebase Console → Authentication → Sign-in method.',
   orUseEmailOtp: 'o verifica con código por correo',
   googleSignInError: 'Se canceló el inicio con Google. Intenta de nuevo o usa un código.',
+  methodAuthenticator: 'Autenticador',
+  authSetupTab: 'Primera vez',
+  authExistingTab: 'Ya configurado',
+  authContactLabel: 'Correo o número móvil',
+  authContactPlaceholder: 'name@example.com o +1 555 019 4829',
+  authStartSetup: 'Generar QR de autenticación',
+  authScanQrHint: 'Escanea con Google Authenticator o Microsoft Authenticator e ingresa el código de 6 dígitos.',
+  authCopyKey: 'Copiar clave',
+  authKeyCopied: 'Copiado',
+  authEnterCodeLabel: 'Código de 6 dígitos',
+  authVerifyBtn: 'Verificar código',
+  authMemoryNote: 'Compatible con Google Authenticator y Microsoft Authenticator.',
   deptSubtitle: 'Departamento de Cédula e Identidad',
   navCitizen: 'Pedir turno',
   navCounters: 'Ventanillas',
@@ -599,8 +663,24 @@ const FR: Translations = {
   ...EN,
   continueWithGoogle: 'Continuer avec Gmail / Google',
   signingInGoogle: 'Connexion Google...',
+  continueWithMicrosoft: 'Continuer avec Microsoft',
+  signingInMicrosoft: 'Connexion Microsoft...',
+  microsoftSignInError: 'La connexion Microsoft a été annulée. Réessayez.',
+  microsoftNotEnabled: 'Microsoft n’est pas encore activé dans Firebase Console → Authentication → Sign-in method.',
   orUseEmailOtp: 'ou vérifier avec un code e-mail',
   googleSignInError: 'La connexion Google a été annulée. Réessayez ou utilisez un code.',
+  methodAuthenticator: 'Authentificateur',
+  authSetupTab: 'Configuration',
+  authExistingTab: 'Déjà configuré',
+  authContactLabel: 'E-mail ou mobile',
+  authContactPlaceholder: 'name@example.com ou +33 6 12 34 56 78',
+  authStartSetup: 'Générer le QR',
+  authScanQrHint: 'Scannez avec Google Authenticator ou Microsoft Authenticator puis saisissez le code à 6 chiffres.',
+  authCopyKey: 'Copier la clé',
+  authKeyCopied: 'Copié',
+  authEnterCodeLabel: 'Code à 6 chiffres',
+  authVerifyBtn: 'Vérifier le code',
+  authMemoryNote: 'Compatible avec Google Authenticator et Microsoft Authenticator.',
   deptSubtitle: 'Service des Cartes d’Identité',
   navCitizen: 'Prendre un ticket',
   navCounters: 'Guichets',
@@ -698,8 +778,24 @@ const HI: Translations = {
   ...EN,
   continueWithGoogle: 'Gmail / Google से जारी रखें',
   signingInGoogle: 'Google साइन-इन खुल रहा है...',
+  continueWithMicrosoft: 'Microsoft से जारी रखें',
+  signingInMicrosoft: 'Microsoft साइन-इन खुल रहा है...',
+  microsoftSignInError: 'Microsoft साइन-इन रद्द हो गया। कृपया पुनः प्रयास करें।',
+  microsoftNotEnabled: 'Microsoft साइन-इन अभी Firebase Console → Authentication → Sign-in method में चालू नहीं है।',
   orUseEmailOtp: 'या ईमेल कोड से सत्यापित करें',
   googleSignInError: 'Google साइन-इन रद्द कर दिया गया। पुनः प्रयास करें या ईमेल कोड का उपयोग करें।',
+  methodAuthenticator: 'ऑथेंटिकेटर',
+  authSetupTab: 'पहली बार सेटअप',
+  authExistingTab: 'पहले से सेट है',
+  authContactLabel: 'ईमेल या मोबाइल नंबर',
+  authContactPlaceholder: 'name@example.com या +91 98765 43210',
+  authStartSetup: 'QR कोड बनाएं',
+  authScanQrHint: 'Google Authenticator या Microsoft Authenticator से स्कैन करें और 6 अंकों का कोड दर्ज करें।',
+  authCopyKey: 'कुंजी कॉपी करें',
+  authKeyCopied: 'कॉपी हो गया',
+  authEnterCodeLabel: '6 अंकों का ऑथेंटिकेटर कोड',
+  authVerifyBtn: 'कोड सत्यापित करें',
+  authMemoryNote: 'Google Authenticator और Microsoft Authenticator दोनों के साथ काम करता है।',
   deptSubtitle: 'पहचान पत्र विभाग',
   navCitizen: 'टोकन लें',
   navCounters: 'काउंटर',

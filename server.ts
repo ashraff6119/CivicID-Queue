@@ -35,6 +35,109 @@ const challenges = new Map<string, OtpChallenge>();
 const lastRequestByContact = new Map<string, number>();
 const hourlyRequestsByContact = new Map<string, number[]>();
 
+// RFC 6238 TOTP (compatible with Google Authenticator, Microsoft Authenticator, Authy)
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const TOTP_ISSUER = 'CivicID Queue';
+const TOTP_SETUP_TTL_MS = 10 * 60 * 1000;
+
+interface PendingTotpSetup {
+  id: string;
+  method: OtpMethod;
+  normalizedContact: string;
+  maskedContact: string;
+  contactHash: string;
+  secretBase32: string;
+  expiresAt: number;
+  attempts: number;
+}
+
+interface EnrolledTotp {
+  method: OtpMethod;
+  maskedContact: string;
+  contactHash: string;
+  secretBase32: string;
+  enrolledAt: number;
+  failedAttempts: number;
+  lockUntil: number;
+}
+
+const pendingTotpSetups = new Map<string, PendingTotpSetup>();
+const enrolledTotps = new Map<string, EnrolledTotp>();
+
+function base32Encode(buffer: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (const byte of buffer) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return output;
+}
+
+function base32Decode(encoded: string): Buffer {
+  const clean = encoded.replace(/=+$/g, '').replace(/\s+/g, '').toUpperCase();
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function generateTotpAtCounter(secretBase32: string, counter: number): string {
+  const key = base32Decode(secretBase32);
+  const counterBuf = Buffer.alloc(8);
+  const high = Math.floor(counter / 0x100000000);
+  const low = counter >>> 0;
+  counterBuf.writeUInt32BE(high, 0);
+  counterBuf.writeUInt32BE(low, 4);
+
+  const hmac = crypto.createHmac('sha1', key).update(counterBuf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const code =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(code % 1_000_000).padStart(6, '0');
+}
+
+function verifyTotpCode(secretBase32: string, userCode: string): boolean {
+  const clean = userCode.trim();
+  if (!/^\d{6}$/.test(clean)) return false;
+  const actualBuf = Buffer.from(clean, 'utf8');
+  const currentStep = Math.floor(Date.now() / 30000);
+  let matched = false;
+  for (let delta = -1; delta <= 1; delta++) {
+    const expected = generateTotpAtCounter(secretBase32, currentStep + delta);
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+function inferContactMethod(raw: string): OtpMethod {
+  return raw.includes('@') ? 'email' : 'mobile';
+}
+
 function normalizeContact(method: OtpMethod, raw: string): string {
   const trimmed = raw.trim();
   if (method === 'email') {
@@ -81,6 +184,9 @@ function cleanupExpired() {
   const now = Date.now();
   for (const [id, entry] of challenges.entries()) {
     if (entry.expiresAt < now) challenges.delete(id);
+  }
+  for (const [id, setup] of pendingTotpSetups.entries()) {
+    if (setup.expiresAt < now) pendingTotpSetups.delete(id);
   }
   for (const [key, ts] of hourlyRequestsByContact.entries()) {
     const recent = ts.filter((t) => now - t < 60 * 60 * 1000);
@@ -306,6 +412,181 @@ async function createApp() {
       method: challenge.method,
       maskedContact: challenge.maskedContact,
       contactHash: challenge.contactHash,
+      verifiedAt: new Date().toISOString(),
+    });
+  });
+
+  // Google Authenticator / Microsoft Authenticator (RFC 6238 TOTP)
+  app.post('/api/totp/setup', (req, res) => {
+    const contactRaw = req.body?.contact;
+    if (typeof contactRaw !== 'string' || contactRaw.trim().length < 5) {
+      res.status(400).json({ error: 'Enter your email address or mobile number.' });
+      return;
+    }
+
+    const method = inferContactMethod(contactRaw.trim());
+    const normalized = normalizeContact(method, contactRaw);
+    if (!validateContact(method, normalized)) {
+      res.status(400).json({
+        error:
+          method === 'mobile'
+            ? 'Enter a valid mobile number (7 to 15 digits).'
+            : 'Enter a valid email address.',
+      });
+      return;
+    }
+
+    const contactKey = `${method}:${normalized}`;
+    const contactHash = sha256Hex(contactKey);
+    const maskedContact = maskContact(method, normalized);
+
+    if (enrolledTotps.has(contactHash)) {
+      res.status(409).json({
+        error: 'An Authenticator app is already linked to this contact. Switch to "Already set up" to enter your 6-digit code.',
+        alreadyEnrolled: true,
+      });
+      return;
+    }
+
+    const setupId = crypto.randomBytes(16).toString('hex');
+    const secretBase32 = base32Encode(crypto.randomBytes(20));
+    const label = encodeURIComponent(`${TOTP_ISSUER}:${maskedContact}`);
+    const issuerEnc = encodeURIComponent(TOTP_ISSUER);
+    const otpauthUri = `otpauth://totp/${label}?secret=${secretBase32}&issuer=${issuerEnc}&algorithm=SHA1&digits=6&period=30`;
+
+    pendingTotpSetups.set(setupId, {
+      id: setupId,
+      method,
+      normalizedContact: normalized,
+      maskedContact,
+      contactHash,
+      secretBase32,
+      expiresAt: Date.now() + TOTP_SETUP_TTL_MS,
+      attempts: 0,
+    });
+
+    res.json({
+      setupId,
+      secretBase32,
+      otpauthUri,
+      maskedContact,
+      issuer: TOTP_ISSUER,
+      expiresInSeconds: Math.floor(TOTP_SETUP_TTL_MS / 1000),
+    });
+  });
+
+  app.post('/api/totp/verify-setup', (req, res) => {
+    const setupId = req.body?.setupId;
+    const codeRaw = req.body?.code;
+
+    if (typeof setupId !== 'string' || !/^[a-f0-9]{32}$/.test(setupId)) {
+      res.status(400).json({ error: 'Invalid setup session.' });
+      return;
+    }
+    if (typeof codeRaw !== 'string' || !/^\d{6}$/.test(codeRaw.trim())) {
+      res.status(400).json({ error: 'Enter the 6-digit code from your Authenticator app.' });
+      return;
+    }
+
+    const setup = pendingTotpSetups.get(setupId);
+    if (!setup || Date.now() > setup.expiresAt) {
+      pendingTotpSetups.delete(setupId);
+      res.status(410).json({ error: 'Setup expired. Generate a new QR code and try again.' });
+      return;
+    }
+
+    if (setup.attempts >= MAX_ATTEMPTS) {
+      pendingTotpSetups.delete(setupId);
+      res.status(429).json({ error: 'Too many incorrect attempts. Generate a new QR code.' });
+      return;
+    }
+
+    if (!verifyTotpCode(setup.secretBase32, codeRaw)) {
+      setup.attempts += 1;
+      const remaining = MAX_ATTEMPTS - setup.attempts;
+      if (remaining <= 0) {
+        pendingTotpSetups.delete(setupId);
+        res.status(429).json({ error: 'Too many incorrect attempts. Generate a new QR code.' });
+        return;
+      }
+      res.status(401).json({ error: `Incorrect Authenticator code. ${remaining} attempt(s) remaining.` });
+      return;
+    }
+
+    pendingTotpSetups.delete(setupId);
+    enrolledTotps.set(setup.contactHash, {
+      method: setup.method,
+      maskedContact: setup.maskedContact,
+      contactHash: setup.contactHash,
+      secretBase32: setup.secretBase32,
+      enrolledAt: Date.now(),
+      failedAttempts: 0,
+      lockUntil: 0,
+    });
+
+    res.json({
+      verified: true,
+      method: setup.method,
+      maskedContact: setup.maskedContact,
+      contactHash: setup.contactHash,
+      verifiedAt: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/totp/verify', (req, res) => {
+    const contactRaw = req.body?.contact;
+    const codeRaw = req.body?.code;
+
+    if (typeof contactRaw !== 'string' || contactRaw.trim().length < 5) {
+      res.status(400).json({ error: 'Enter the email address or mobile number linked to your app.' });
+      return;
+    }
+    if (typeof codeRaw !== 'string' || !/^\d{6}$/.test(codeRaw.trim())) {
+      res.status(400).json({ error: 'Enter the 6-digit code from your Authenticator app.' });
+      return;
+    }
+
+    const method = inferContactMethod(contactRaw.trim());
+    const normalized = normalizeContact(method, contactRaw);
+    if (!validateContact(method, normalized)) {
+      res.status(400).json({ error: 'Enter a valid email address or mobile number.' });
+      return;
+    }
+
+    const contactHash = sha256Hex(`${method}:${normalized}`);
+    const enrolled = enrolledTotps.get(contactHash);
+    if (!enrolled) {
+      res.status(404).json({ error: 'No Authenticator app is linked to this contact yet. Switch to "First-time setup".' });
+      return;
+    }
+
+    const now = Date.now();
+    if (enrolled.lockUntil > now) {
+      const waitSec = Math.ceil((enrolled.lockUntil - now) / 1000);
+      res.status(429).json({ error: `Too many failed codes. Try again in ${waitSec}s.` });
+      return;
+    }
+
+    if (!verifyTotpCode(enrolled.secretBase32, codeRaw)) {
+      enrolled.failedAttempts += 1;
+      if (enrolled.failedAttempts >= MAX_ATTEMPTS) {
+        enrolled.lockUntil = now + 60 * 1000;
+        enrolled.failedAttempts = 0;
+        res.status(429).json({ error: 'Too many failed codes. Please wait 60 seconds and try again.' });
+        return;
+      }
+      res.status(401).json({ error: `Incorrect Authenticator code. ${MAX_ATTEMPTS - enrolled.failedAttempts} attempt(s) remaining.` });
+      return;
+    }
+
+    enrolled.failedAttempts = 0;
+    enrolled.lockUntil = 0;
+
+    res.json({
+      verified: true,
+      method: enrolled.method,
+      maskedContact: enrolled.maskedContact,
+      contactHash: enrolled.contactHash,
       verifiedAt: new Date().toISOString(),
     });
   });

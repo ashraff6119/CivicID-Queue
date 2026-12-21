@@ -12,7 +12,7 @@ import {
   Volume2,
   XCircle,
 } from 'lucide-react';
-import { signInWithGoogle, signOutUser } from '../lib/firebase';
+import { signInWithGoogle, signInWithMicrosoft, signOutUser } from '../lib/firebase';
 import { formatCounterLabel, getTranslations, LANGUAGES } from '../lib/i18n';
 import {
   callTokenToCounter,
@@ -81,6 +81,7 @@ export function AgentWorkstation({
   const [serviceFilter, setServiceFilter] = useState<'all' | 'issuing' | 'info'>('all');
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [noteSaved, setNoteSaved] = useState(false);
 
@@ -256,19 +257,52 @@ export function AgentWorkstation({
   if (!user) {
     return (
       <div className="max-w-xl mx-auto px-4 sm:px-6 py-12 lg:py-20">
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 space-y-5 text-center">
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 space-y-4 text-center">
           <div className="w-12 h-12 rounded-xl bg-[#1D4ED8]/10 text-[#1D4ED8] mx-auto flex items-center justify-center">
             <UserCheck className="w-6 h-6" />
           </div>
           <h1 className="text-2xl font-bold text-slate-900">{t.agentSignInTitle}</h1>
           <p className="text-sm text-slate-600 leading-relaxed">{t.agentSignInBody}</p>
-          <button
-            type="button"
-            onClick={() => void signInWithGoogle()}
-            className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] transition-colors"
-          >
-            {t.signInGoogle}
-          </button>
+          {signInError && (
+            <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 text-start">
+              {signInError}
+            </p>
+          )}
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSignInError(null);
+                void signInWithGoogle().catch(() => setSignInError(t.googleSignInError));
+              }}
+              className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] transition-colors"
+            >
+              {t.signInGoogle}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSignInError(null);
+                void signInWithMicrosoft().catch((err) => {
+                  const code = (err as { code?: string })?.code || '';
+                  setSignInError(
+                    code === 'auth/operation-not-allowed'
+                      ? t.microsoftNotEnabled
+                      : t.microsoftSignInError,
+                  );
+                });
+              }}
+              className="w-full min-h-[48px] px-6 py-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 transition-colors flex items-center justify-center gap-2.5"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 21 21" aria-hidden="true">
+                <rect x="1" y="1" width="9" height="9" fill="#F25022" />
+                <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
+                <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
+                <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
+              </svg>
+              <span>{t.continueWithMicrosoft}</span>
+            </button>
+          </div>
         </div>
       </div>
     );
