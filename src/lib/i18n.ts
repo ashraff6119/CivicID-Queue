@@ -77,6 +77,10 @@ export interface Translations {
   takeAnotherToken: string;
   lookupExistingTitle: string;
   lookupExistingHint: string;
+  continueWithGoogle: string;
+  signingInGoogle: string;
+  orUseEmailOtp: string;
+  googleSignInError: string;
   // Reasons
   reasons: Record<ServiceReason, { title: string; subtitle: string; group: 'issuing' | 'info' }>;
   // Statuses
@@ -222,6 +226,10 @@ const EN: Translations = {
   takeAnotherToken: 'Get another token',
   lookupExistingTitle: 'Already have a ticket?',
   lookupExistingHint: 'Verify the same mobile or email to reconnect to your active token.',
+  continueWithGoogle: 'Continue with Gmail / Google',
+  signingInGoogle: 'Opening Google sign-in...',
+  orUseEmailOtp: 'or verify with email code',
+  googleSignInError: 'Google sign-in was cancelled or blocked. Please try again or use an email code.',
   reasons: {
     new_id: { title: 'New ID Card', subtitle: 'First-time application & biometric capture', group: 'issuing' },
     renewal: { title: 'ID Card Renewal', subtitle: 'Renew an expiring or expired ID card', group: 'issuing' },
@@ -380,6 +388,10 @@ const AR: Translations = {
   takeAnotherToken: 'حجز تذكرة أخرى',
   lookupExistingTitle: 'لديك تذكرة بالفعل؟',
   lookupExistingHint: 'تحقق بنفس الرقم أو البريد لاستعادة تذكرتك النشطة.',
+  continueWithGoogle: 'المتابعة باستخدام Gmail / Google',
+  signingInGoogle: 'جاري فتح تسجيل الدخول...',
+  orUseEmailOtp: 'أو التحقق برمز البريد الإلكتروني',
+  googleSignInError: 'تم إلغاء تسجيل الدخول عبر Google. حاول مرة أخرى أو استخدم رمز البريد.',
   reasons: {
     new_id: { title: 'بطاقة هوية جديدة', subtitle: 'إصدار لأول مرة وأخذ البصمات', group: 'issuing' },
     renewal: { title: 'تجديد البطاقة', subtitle: 'تجديد بطاقة قاربت على الانتهاء أو منتهية', group: 'issuing' },
@@ -484,6 +496,10 @@ const AR: Translations = {
 
 const ES: Translations = {
   ...EN,
+  continueWithGoogle: 'Continuar con Gmail / Google',
+  signingInGoogle: 'Abriendo Google...',
+  orUseEmailOtp: 'o verifica con código por correo',
+  googleSignInError: 'Se canceló el inicio con Google. Intenta de nuevo o usa un código.',
   deptSubtitle: 'Departamento de Cédula e Identidad',
   navCitizen: 'Pedir turno',
   navCounters: 'Ventanillas',
@@ -581,6 +597,10 @@ const ES: Translations = {
 
 const FR: Translations = {
   ...EN,
+  continueWithGoogle: 'Continuer avec Gmail / Google',
+  signingInGoogle: 'Connexion Google...',
+  orUseEmailOtp: 'ou vérifier avec un code e-mail',
+  googleSignInError: 'La connexion Google a été annulée. Réessayez ou utilisez un code.',
   deptSubtitle: 'Service des Cartes d’Identité',
   navCitizen: 'Prendre un ticket',
   navCounters: 'Guichets',
@@ -676,6 +696,10 @@ const FR: Translations = {
 
 const HI: Translations = {
   ...EN,
+  continueWithGoogle: 'Gmail / Google से जारी रखें',
+  signingInGoogle: 'Google साइन-इन खुल रहा है...',
+  orUseEmailOtp: 'या ईमेल कोड से सत्यापित करें',
+  googleSignInError: 'Google साइन-इन रद्द कर दिया गया। पुनः प्रयास करें या ईमेल कोड का उपयोग करें।',
   deptSubtitle: 'पहचान पत्र विभाग',
   navCitizen: 'टोकन लें',
   navCounters: 'काउंटर',

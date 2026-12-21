@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { playCitizenAlert } from '../lib/audio';
+import { signInWithGoogle } from '../lib/firebase';
 import { formatCounterLabel, getTranslations } from '../lib/i18n';
 import { issueDigitalToken, requestTokenCancellation } from '../lib/queueService';
 import type {
@@ -46,6 +47,27 @@ const SERVICE_REASONS: ServiceReason[] = [
 const STORAGE_CONTACT_KEY = 'civicid_verified_contact';
 const STORAGE_TOKEN_KEY = 'civicid_active_token_id';
 
+function maskEmailAddress(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  const [local, domain] = normalized.split('@');
+  if (!local || !domain) return '***@***';
+  const domainParts = domain.split('.');
+  const host = domainParts[0] || '';
+  const tld = domainParts.slice(1).join('.') || 'com';
+  const maskedLocal = local.length <= 2 ? `${local[0]}*` : `${local[0]}***${local[local.length - 1]}`;
+  const maskedHost = host.length <= 2 ? `${host[0]}*` : `${host[0]}***`;
+  return `${maskedLocal}@${maskedHost}.${tld}`.slice(0, 40);
+}
+
+async function sha256EmailHash(email: string): Promise<string> {
+  const normalized = `email:${email.trim().toLowerCase()}`;
+  const data = new TextEncoder().encode(normalized);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPortalProps) {
   const t = getTranslations(lang);
 
@@ -75,6 +97,7 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
   const [otpInput, setOtpInput] = useState('');
   const [cooldown, setCooldown] = useState(0);
   const [otpLoading, setOtpLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [otpError, setOtpError] = useState<string | null>(null);
 
   // Service selection state
@@ -254,6 +277,43 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
       setOtpError(t.errorGeneric);
     } finally {
       setOtpLoading(false);
+    }
+  }
+
+  async function handleGoogleCitizenSignIn() {
+    setOtpError(null);
+    setGoogleLoading(true);
+    try {
+      const cred = await signInWithGoogle();
+      const email = cred.user.email?.trim().toLowerCase();
+      if (!email) {
+        setOtpError(t.googleSignInError);
+        return;
+      }
+      const contactHash = await sha256EmailHash(email);
+      const maskedContact = maskEmailAddress(email);
+      const nextVerified: VerifiedContact = {
+        method: 'email',
+        maskedContact,
+        contactHash,
+        verifiedAt: new Date().toISOString(),
+      };
+      setVerified(nextVerified);
+      setChallengeId(null);
+      setPreviewCode(null);
+      setOtpInput('');
+      if (cred.user.displayName && !citizenName.trim()) {
+        setCitizenName(cred.user.displayName.split(' ')[0].slice(0, 60));
+      }
+      try {
+        localStorage.setItem(STORAGE_CONTACT_KEY, JSON.stringify(nextVerified));
+      } catch {
+        // ignore storage restrictions
+      }
+    } catch {
+      setOtpError(t.googleSignInError);
+    } finally {
+      setGoogleLoading(false);
     }
   }
 
@@ -459,39 +519,80 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
                 </div>
 
                 {!challengeId ? (
-                  <form onSubmit={handleRequestOtp} className="space-y-4">
-                    <div>
-                      <label htmlFor="citizen-contact" className="block text-sm font-medium text-slate-700 mb-1.5">
-                        {method === 'mobile' ? t.methodMobile : t.methodEmail}
-                      </label>
-                      <input
-                        id="citizen-contact"
-                        type={method === 'mobile' ? 'tel' : 'email'}
-                        inputMode={method === 'mobile' ? 'tel' : 'email'}
-                        autoComplete={method === 'mobile' ? 'tel' : 'email'}
-                        required
-                        value={contactInput}
-                        onChange={(e) => setContactInput(e.target.value)}
-                        placeholder={method === 'mobile' ? t.mobilePlaceholder : t.emailPlaceholder}
-                        className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
-                      />
-                    </div>
+                  <div className="space-y-4">
+                    {method === 'email' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={googleLoading || otpLoading}
+                          onClick={() => void handleGoogleCitizenSignIn()}
+                          className="w-full min-h-[48px] px-5 py-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50 transition-colors flex items-center justify-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]/40"
+                        >
+                          <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                            <path
+                              fill="#4285F4"
+                              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                            />
+                            <path
+                              fill="#34A853"
+                              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                            />
+                            <path
+                              fill="#FBBC05"
+                              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                            />
+                            <path
+                              fill="#EA4335"
+                              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                            />
+                          </svg>
+                          <span>{googleLoading ? t.signingInGoogle : t.continueWithGoogle}</span>
+                        </button>
 
-                    {otpError && (
-                      <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
-                        {otpError}
-                      </p>
+                        <div className="relative flex items-center py-0.5">
+                          <div className="flex-grow border-t border-slate-200" />
+                          <span className="mx-3 text-xs text-slate-500 whitespace-nowrap shrink-0">
+                            {t.orUseEmailOtp}
+                          </span>
+                          <div className="flex-grow border-t border-slate-200" />
+                        </div>
+                      </>
                     )}
 
-                    <button
-                      type="submit"
-                      disabled={otpLoading || contactInput.trim().length < 5}
-                      className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-                    >
-                      <span>{otpLoading ? t.sendingOtp : t.sendOtp}</span>
-                      <ArrowRight className="w-4 h-4 shrink-0" />
-                    </button>
-                  </form>
+                    <form onSubmit={handleRequestOtp} className="space-y-4">
+                      <div>
+                        <label htmlFor="citizen-contact" className="block text-sm font-medium text-slate-700 mb-1.5">
+                          {method === 'mobile' ? t.methodMobile : t.methodEmail}
+                        </label>
+                        <input
+                          id="citizen-contact"
+                          type={method === 'mobile' ? 'tel' : 'email'}
+                          inputMode={method === 'mobile' ? 'tel' : 'email'}
+                          autoComplete={method === 'mobile' ? 'tel' : 'email'}
+                          required
+                          value={contactInput}
+                          onChange={(e) => setContactInput(e.target.value)}
+                          placeholder={method === 'mobile' ? t.mobilePlaceholder : t.emailPlaceholder}
+                          className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
+                        />
+                      </div>
+
+                      {otpError && (
+                        <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
+                          {otpError}
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={otpLoading || googleLoading || contactInput.trim().length < 5}
+                        className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+                      >
+                        <span>{otpLoading ? t.sendingOtp : t.sendOtp}</span>
+                        <ArrowRight className="w-4 h-4 shrink-0" />
+                      </button>
+                    </form>
+                  </div>
                 ) : (
                   <form onSubmit={handleVerifyOtp} className="space-y-4">
                     <div className="flex items-center justify-between text-sm text-slate-600">

@@ -120,9 +120,10 @@ async function sendExternalSms(to: string, code: string): Promise<boolean> {
 }
 
 async function sendExternalEmail(to: string, code: string): Promise<boolean> {
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.RESEND_FROM_EMAIL;
-  if (!apiKey || !from) return false;
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) return false;
+
+  const from = process.env.RESEND_FROM_EMAIL?.trim() || 'CivicID Queue <onboarding@resend.dev>';
 
   const resp = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -139,6 +140,11 @@ async function sendExternalEmail(to: string, code: string): Promise<boolean> {
   });
 
   if (!resp.ok) {
+    const status = resp.status;
+    console.error(`Resend email delivery rejected with HTTP ${status}.`);
+    if (status === 403) {
+      throw new Error('Resend rejected the recipient. With onboarding@resend.dev you can only send to your Resend account email until you verify a custom domain and set RESEND_FROM_EMAIL.');
+    }
     throw new Error('Email gateway rejected delivery.');
   }
   return true;
@@ -208,8 +214,12 @@ async function createApp() {
         sentExternally = method === 'mobile'
           ? await sendExternalSms(normalized, code)
           : await sendExternalEmail(normalized, code);
-      } catch {
-        res.status(502).json({ error: 'Could not reach the messaging gateway. Please try again.' });
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message.startsWith('Resend rejected')
+            ? err.message
+            : 'Could not reach the messaging gateway. Please try again.';
+        res.status(502).json({ error: message });
         return;
       }
 
