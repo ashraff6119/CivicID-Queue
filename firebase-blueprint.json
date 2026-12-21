@@ -1,0 +1,180 @@
+{
+  "entities": {
+    "Counter": {
+      "title": "Counter",
+      "description": "Represents one of the 6 ID card issuing counters or the 1 information desk counter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "number": { "type": "number" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "type": { "type": "string", "enum": ["issuing", "info"] },
+        "status": { "type": "string", "enum": ["open", "break", "closed"] },
+        "currentTokenId": { "type": "string", "maxLength": 64 },
+        "currentTokenNumber": { "type": "string", "maxLength": 16 },
+        "agentUid": { "type": "string", "maxLength": 128 },
+        "agentName": { "type": "string", "maxLength": 80 },
+        "agentLanguages": { "type": "array" },
+        "servedToday": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "number", "label", "type", "status", "servedToday", "updatedAt"]
+    },
+    "Token": {
+      "title": "Token",
+      "description": "Publicly synchronized digital queue ticket with zero raw PII (only masked contact and SHA-256 hash).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenNumber": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[AI]-[0-9]{3,5}$" },
+        "sequence": { "type": "number" },
+        "serviceType": { "type": "string", "enum": ["issuing", "info"] },
+        "serviceReason": { "type": "string", "enum": ["new_id", "renewal", "replacement", "inquiry", "status_check", "documents"] },
+        "priority": { "type": "boolean" },
+        "citizenName": { "type": "string", "maxLength": 60 },
+        "maskedContact": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "contactMethod": { "type": "string", "enum": ["mobile", "email"] },
+        "contactHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "language": { "type": "string", "enum": ["en", "ar", "es", "fr", "hi"] },
+        "status": { "type": "string", "enum": ["waiting", "called", "serving", "hold", "completed", "noshow", "cancelled"] },
+        "counterId": { "type": "string", "maxLength": 32 },
+        "counterNumber": { "type": "number" },
+        "agentUid": { "type": "string", "maxLength": 128 },
+        "recallCount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "calledAt": { "type": "string", "format": "date-time" },
+        "servedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tokenNumber", "sequence", "serviceType", "serviceReason", "priority", "citizenName", "maskedContact", "contactMethod", "contactHash", "language", "status", "recallCount", "notes", "createdAt", "updatedAt"]
+    },
+    "QueueState": {
+      "title": "QueueState",
+      "description": "Atomic daily sequence numbers and latest announcement trigger for the lobby display.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "issuingSeq": { "type": "number" },
+        "infoSeq": { "type": "number" },
+        "lastCalledTokenId": { "type": "string", "maxLength": 64 },
+        "lastCalledTokenNumber": { "type": "string", "maxLength": 16 },
+        "lastCalledCounterId": { "type": "string", "maxLength": 32 },
+        "lastCalledCounterNumber": { "type": "number" },
+        "lastCalledServiceType": { "type": "string", "enum": ["issuing", "info"] },
+        "lastCalledLanguage": { "type": "string", "enum": ["en", "ar", "es", "fr", "hi"] },
+        "lastCalledTimestamp": { "type": "string", "format": "date-time" },
+        "announcementVersion": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateKey", "issuingSeq", "infoSeq", "announcementVersion", "updatedAt"]
+    },
+    "AgentProfile": {
+      "title": "AgentProfile",
+      "description": "Private customer service agent profile and assigned counter.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "employeeId": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["agent", "admin"] },
+        "assignedCounterId": { "type": "string", "maxLength": 32 },
+        "languages": { "type": "array" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "employeeId", "email", "role", "languages", "active", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Immutable call log record displayed on the lobby digital signage.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenNumber": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "counterId": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "counterNumber": { "type": "number" },
+        "serviceType": { "type": "string", "enum": ["issuing", "info"] },
+        "language": { "type": "string", "enum": ["en", "ar", "es", "fr", "hi"] },
+        "recall": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tokenId", "tokenNumber", "counterId", "counterNumber", "serviceType", "language", "recall", "createdAt"]
+    },
+    "DepartmentSettings": {
+      "title": "DepartmentSettings",
+      "description": "Department-wide display and service estimation settings.",
+      "type": "object",
+      "properties": {
+        "departmentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "branchLocation": { "type": "string", "maxLength": 100 },
+        "avgIssuingMinutes": { "type": "number" },
+        "avgInfoMinutes": { "type": "number" },
+        "defaultLanguage": { "type": "string", "enum": ["en", "ar", "es", "fr", "hi"] },
+        "bilingualAnnouncement": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["departmentName", "branchLocation", "avgIssuingMinutes", "avgInfoMinutes", "defaultLanguage", "bilingualAnnouncement", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator membership marker.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "CancelRequest": {
+      "title": "CancelRequest",
+      "description": "Zero-PII citizen request to release a waiting token from the queue.",
+      "type": "object",
+      "properties": {
+        "tokenId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenNumber": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[AI]-[0-9]{3,5}$" },
+        "contactHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tokenId", "tokenNumber", "contactHash", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/Counter" },
+      "description": "Live operational state for the 6 issuing counters and 1 information desk."
+    },
+    "/tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/Token" },
+      "description": "Digital queue tickets without raw PII."
+    },
+    "/queueState/{stateId}": {
+      "schema": { "$ref": "#/entities/QueueState" },
+      "description": "Singleton daily sequence counter and latest announcement event."
+    },
+    "/agents/{uid}": {
+      "schema": { "$ref": "#/entities/AgentProfile" },
+      "description": "Private customer service agent profiles and counter assignments."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Recent token call announcements for the department display screen."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/DepartmentSettings" },
+      "description": "Department configuration and default announcement preferences."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Read-only admin role marker documents."
+    },
+    "/cancelRequests/{tokenId}": {
+      "schema": { "$ref": "#/entities/CancelRequest" },
+      "description": "Citizen cancellation requests flagged on the agent queue."
+    }
+  }
+}

@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", "Noto Sans Arabic", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-body: "Public Sans", "Noto Sans Arabic", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-body);
+    background-color: #f6f8fa;
+    color: #0f172a;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes callHighlight {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.015);
+    opacity: 0.94;
+  }
+}
+
+.animate-call-highlight {
+  animation: callHighlight 0.9s ease-in-out 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-call-highlight {
+    animation: none;
+  }
+}

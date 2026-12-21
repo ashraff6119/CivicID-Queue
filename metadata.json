@@ -1,0 +1,6 @@
+{
+  "name": "CivicID Queue",
+  "description": "Mobile-first Identity Card Department token generating and queue management system with OTP registration, 6 issuing counters, 1 information desk, agent workstation, multi-language support, and audio-enabled digital display screen.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
