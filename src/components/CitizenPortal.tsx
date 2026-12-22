@@ -1,27 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
   Bell,
   BellOff,
-  Check,
   CheckCircle2,
   Clock,
-  Copy,
-  KeyRound,
-  Mail,
-  Phone,
+  Download,
+  Printer,
   RotateCcw,
-  ShieldCheck,
   Ticket,
   Users,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { playCitizenAlert } from '../lib/audio';
-import { signInWithGoogle, signInWithMicrosoft } from '../lib/firebase';
 import { formatCounterLabel, getTranslations } from '../lib/i18n';
 import { issueDigitalToken, requestTokenCancellation } from '../lib/queueService';
 import type {
-  ContactMethod,
   Counter,
   DepartmentSettings,
   LanguageCode,
@@ -38,6 +31,18 @@ interface CitizenPortalProps {
   settings: DepartmentSettings;
 }
 
+interface SavedLocalToken {
+  id: string;
+  tokenNumber: string;
+  serviceType: ServiceType;
+  serviceReason: ServiceReason;
+  priority: boolean;
+  citizenName: string;
+  contactHash: string;
+  issuedAtIso: string;
+  qrValue: string;
+}
+
 const SERVICE_REASONS: ServiceReason[] = [
   'new_id',
   'renewal',
@@ -47,73 +52,71 @@ const SERVICE_REASONS: ServiceReason[] = [
   'documents',
 ];
 
-const STORAGE_CONTACT_KEY = 'civicid_verified_contact';
-const STORAGE_TOKEN_KEY = 'civicid_active_token_id';
+const STORAGE_SAVED_TOKENS_KEY = 'civicid_saved_tokens';
+const STORAGE_ACTIVE_TOKEN_KEY = 'civicid_active_token_id';
 
-function maskEmailAddress(email: string): string {
-  const normalized = email.trim().toLowerCase();
-  const [local, domain] = normalized.split('@');
-  if (!local || !domain) return '***@***';
-  const domainParts = domain.split('.');
-  const host = domainParts[0] || '';
-  const tld = domainParts.slice(1).join('.') || 'com';
-  const maskedLocal = local.length <= 2 ? `${local[0]}*` : `${local[0]}***${local[local.length - 1]}`;
-  const maskedHost = host.length <= 2 ? `${host[0]}*` : `${host[0]}***`;
-  return `${maskedLocal}@${maskedHost}.${tld}`.slice(0, 40);
-}
-
-async function sha256EmailHash(email: string): Promise<string> {
-  const normalized = `email:${email.trim().toLowerCase()}`;
-  const data = new TextEncoder().encode(normalized);
-  const digest = await crypto.subtle.digest('SHA-256', data);
+async function generateOneTimeDeviceHash(): Promise<string> {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
 }
 
+function readSavedTokens(): SavedLocalToken[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_SAVED_TOKENS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedLocalToken[]).slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedTokens(list: SavedLocalToken[]): void {
+  try {
+    localStorage.setItem(STORAGE_SAVED_TOKENS_KEY, JSON.stringify(list.slice(0, 10)));
+  } catch {
+    // ignore storage limits
+  }
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
 export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPortalProps) {
   const t = getTranslations(lang);
 
-  const [verified, setVerified] = useState<VerifiedContact | null>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_CONTACT_KEY);
-      return raw ? (JSON.parse(raw) as VerifiedContact) : null;
-    } catch {
-      return null;
-    }
-  });
-
+  const [savedTokens, setSavedTokens] = useState<SavedLocalToken[]>(() => readSavedTokens());
   const [activeTokenId, setActiveTokenId] = useState<string | null>(() => {
     try {
-      return localStorage.getItem(STORAGE_TOKEN_KEY);
+      const fromUrl = new URLSearchParams(window.location.search).get('id');
+      if (fromUrl) return fromUrl;
+      return localStorage.getItem(STORAGE_ACTIVE_TOKEN_KEY);
     } catch {
       return null;
     }
   });
-
-  // Verification state
-  const [verifyTab, setVerifyTab] = useState<'mobile' | 'email' | 'authenticator'>('mobile');
-  const [method, setMethod] = useState<ContactMethod>('mobile');
-  const [contactInput, setContactInput] = useState('');
-  const [challengeId, setChallengeId] = useState<string | null>(null);
-  const [maskedPending, setMaskedPending] = useState<string | null>(null);
-  const [previewCode, setPreviewCode] = useState<string | null>(null);
-  const [otpInput, setOtpInput] = useState('');
-  const [cooldown, setCooldown] = useState(0);
-  const [otpLoading, setOtpLoading] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
-  const [microsoftLoading, setMicrosoftLoading] = useState(false);
-  const [otpError, setOtpError] = useState<string | null>(null);
-
-  // Authenticator (TOTP) state
-  const [authMode, setAuthMode] = useState<'setup' | 'existing'>('setup');
-  const [authContact, setAuthContact] = useState('');
-  const [totpSetupId, setTotpSetupId] = useState<string | null>(null);
-  const [totpSecret, setTotpSecret] = useState<string | null>(null);
-  const [totpUri, setTotpUri] = useState<string | null>(null);
-  const [totpCodeInput, setTotpCodeInput] = useState('');
-  const [totpLoading, setTotpLoading] = useState(false);
-  const [keyCopied, setKeyCopied] = useState(false);
 
   // Service selection state
   const [selectedReason, setSelectedReason] = useState<ServiceReason>('new_id');
@@ -126,32 +129,40 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [releaseRequested, setReleaseRequested] = useState(false);
   const [releaseBusy, setReleaseBusy] = useState(false);
+  const [downloadDone, setDownloadDone] = useState(false);
   const [fallbackToken, setFallbackToken] = useState<Token | null>(null);
   const lastCalledRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const timer = window.setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
-    return () => window.clearTimeout(timer);
-  }, [cooldown]);
+  const activeSaved = useMemo(
+    () => (activeTokenId ? savedTokens.find((s) => s.id === activeTokenId) || null : null),
+    [activeTokenId, savedTokens],
+  );
 
-  const activeToken = useMemo(() => {
-    if (activeTokenId) {
-      const live = tokens.find((tok) => tok.id === activeTokenId);
-      if (live) return live;
+  const activeToken: Token | null = useMemo(() => {
+    if (!activeTokenId) return null;
+    const live = tokens.find((tok) => tok.id === activeTokenId);
+    if (live) return live;
+    if (fallbackToken && fallbackToken.id === activeTokenId) return fallbackToken;
+    if (activeSaved) {
+      return {
+        id: activeSaved.id,
+        tokenNumber: activeSaved.tokenNumber,
+        sequence: 1,
+        serviceType: activeSaved.serviceType,
+        serviceReason: activeSaved.serviceReason,
+        priority: activeSaved.priority,
+        citizenName: activeSaved.citizenName,
+        maskedContact: t.deviceWalkInLabel,
+        contactMethod: 'mobile',
+        contactHash: activeSaved.contactHash,
+        language: lang,
+        status: 'waiting',
+        recallCount: 0,
+        notes: '',
+      };
     }
-    if (verified) {
-      const mine = tokens
-        .filter(
-          (tok) =>
-            tok.contactHash === verified.contactHash &&
-            ['waiting', 'called', 'serving', 'hold'].includes(tok.status),
-        )
-        .sort((a, b) => (b.sequence || 0) - (a.sequence || 0))[0];
-      if (mine) return mine;
-    }
-    return fallbackToken && activeTokenId === fallbackToken.id ? fallbackToken : null;
-  }, [activeTokenId, tokens, verified, fallbackToken]);
+    return null;
+  }, [activeTokenId, tokens, fallbackToken, activeSaved, t.deviceWalkInLabel, lang]);
 
   useEffect(() => {
     if (!activeToken) return;
@@ -173,10 +184,6 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
       openIssuing > 0
         ? Math.max(settings.avgIssuingMinutes, Math.ceil((waitingIssuing * settings.avgIssuingMinutes) / openIssuing))
         : waitingIssuing * settings.avgIssuingMinutes;
-    const infoWait =
-      openInfo > 0
-        ? Math.max(settings.avgInfoMinutes, Math.ceil((waitingInfo * settings.avgInfoMinutes) / openInfo))
-        : waitingInfo * settings.avgInfoMinutes;
 
     return {
       openIssuing,
@@ -186,7 +193,6 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
       waitingInfo,
       totalWaiting: waitingIssuing + waitingInfo,
       issuingWait,
-      infoWait,
     };
   }, [counters, tokens, settings]);
 
@@ -211,302 +217,54 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
     return { ahead, estMinutes };
   }, [activeToken, tokens, stats.openIssuing, stats.openInfo, settings]);
 
-  const currentStep: 'verify' | 'service' | 'ticket' = activeToken
-    ? 'ticket'
-    : verified
-      ? 'service'
-      : 'verify';
-
-  async function handleRequestOtp(e?: FormEvent) {
-    if (e) e.preventDefault();
-    setOtpError(null);
-    setOtpLoading(true);
-    try {
-      const resp = await fetch('/api/otp/request', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ method, contact: contactInput }),
-      });
-      const data = (await resp.json()) as {
-        error?: string;
-        challengeId?: string;
-        maskedContact?: string;
-        cooldownSeconds?: number;
-        previewCode?: string;
-      };
-      if (!resp.ok || !data.challengeId) {
-        setOtpError(data.error || t.errorGeneric);
-        return;
-      }
-      setChallengeId(data.challengeId);
-      setMaskedPending(data.maskedContact || null);
-      setPreviewCode(data.previewCode || null);
-      setCooldown(data.cooldownSeconds || 30);
-      setOtpInput('');
-    } catch {
-      setOtpError(t.errorGeneric);
-    } finally {
-      setOtpLoading(false);
-    }
-  }
-
-  async function handleVerifyOtp(e: FormEvent) {
-    e.preventDefault();
-    if (!challengeId) return;
-    setOtpError(null);
-    setOtpLoading(true);
-    try {
-      const resp = await fetch('/api/otp/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ challengeId, code: otpInput }),
-      });
-      const data = (await resp.json()) as {
-        error?: string;
-        verified?: boolean;
-        method?: ContactMethod;
-        maskedContact?: string;
-        contactHash?: string;
-        verifiedAt?: string;
-      };
-      if (!resp.ok || !data.verified || !data.contactHash || !data.maskedContact || !data.method) {
-        setOtpError(data.error || t.errorGeneric);
-        return;
-      }
-      const nextVerified: VerifiedContact = {
-        method: data.method,
-        maskedContact: data.maskedContact,
-        contactHash: data.contactHash,
-        verifiedAt: data.verifiedAt || new Date().toISOString(),
-      };
-      setVerified(nextVerified);
-      setChallengeId(null);
-      setPreviewCode(null);
-      setOtpInput('');
-      try {
-        localStorage.setItem(STORAGE_CONTACT_KEY, JSON.stringify(nextVerified));
-      } catch {
-        // ignore storage restrictions
-      }
-    } catch {
-      setOtpError(t.errorGeneric);
-    } finally {
-      setOtpLoading(false);
-    }
-  }
-
-  async function handleGoogleCitizenSignIn() {
-    setOtpError(null);
-    setGoogleLoading(true);
-    try {
-      const cred = await signInWithGoogle();
-      const email = cred.user.email?.trim().toLowerCase();
-      if (!email) {
-        setOtpError(t.googleSignInError);
-        return;
-      }
-      const contactHash = await sha256EmailHash(email);
-      const maskedContact = maskEmailAddress(email);
-      const nextVerified: VerifiedContact = {
-        method: 'email',
-        maskedContact,
-        contactHash,
-        verifiedAt: new Date().toISOString(),
-      };
-      setVerified(nextVerified);
-      setChallengeId(null);
-      setPreviewCode(null);
-      setOtpInput('');
-      if (cred.user.displayName && !citizenName.trim()) {
-        setCitizenName(cred.user.displayName.split(' ')[0].slice(0, 60));
-      }
-      try {
-        localStorage.setItem(STORAGE_CONTACT_KEY, JSON.stringify(nextVerified));
-      } catch {
-        // ignore storage restrictions
-      }
-    } catch {
-      setOtpError(t.googleSignInError);
-    } finally {
-      setGoogleLoading(false);
-    }
-  }
-
-  async function handleMicrosoftCitizenSignIn() {
-    setOtpError(null);
-    setMicrosoftLoading(true);
-    try {
-      const cred = await signInWithMicrosoft();
-      const email = cred.user.email?.trim().toLowerCase();
-      if (!email) {
-        setOtpError(t.microsoftSignInError);
-        return;
-      }
-      const contactHash = await sha256EmailHash(email);
-      const maskedContact = maskEmailAddress(email);
-      const nextVerified: VerifiedContact = {
-        method: 'email',
-        maskedContact,
-        contactHash,
-        verifiedAt: new Date().toISOString(),
-      };
-      setVerified(nextVerified);
-      setChallengeId(null);
-      setPreviewCode(null);
-      setOtpInput('');
-      if (cred.user.displayName && !citizenName.trim()) {
-        setCitizenName(cred.user.displayName.split(' ')[0].slice(0, 60));
-      }
-      try {
-        localStorage.setItem(STORAGE_CONTACT_KEY, JSON.stringify(nextVerified));
-      } catch {
-        // ignore storage restrictions
-      }
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/operation-not-allowed') {
-        setOtpError(t.microsoftNotEnabled);
-      } else {
-        setOtpError(t.microsoftSignInError);
-      }
-    } finally {
-      setMicrosoftLoading(false);
-    }
-  }
-
-  async function handleStartTotpSetup(e: FormEvent) {
-    e.preventDefault();
-    setOtpError(null);
-    setTotpLoading(true);
-    try {
-      const resp = await fetch('/api/totp/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contact: authContact }),
-      });
-      const data = (await resp.json()) as {
-        error?: string;
-        alreadyEnrolled?: boolean;
-        setupId?: string;
-        secretBase32?: string;
-        otpauthUri?: string;
-      };
-      if (!resp.ok || !data.setupId || !data.otpauthUri || !data.secretBase32) {
-        if (data.alreadyEnrolled) {
-          setAuthMode('existing');
-        }
-        setOtpError(data.error || t.errorGeneric);
-        return;
-      }
-      setTotpSetupId(data.setupId);
-      setTotpSecret(data.secretBase32);
-      setTotpUri(data.otpauthUri);
-      setTotpCodeInput('');
-      setKeyCopied(false);
-    } catch {
-      setOtpError(t.errorGeneric);
-    } finally {
-      setTotpLoading(false);
-    }
-  }
-
-  async function handleVerifyTotp(e: FormEvent) {
-    e.preventDefault();
-    setOtpError(null);
-    setTotpLoading(true);
-    try {
-      const isSetupVerify = authMode === 'setup' && totpSetupId;
-      const resp = await fetch(isSetupVerify ? '/api/totp/verify-setup' : '/api/totp/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          isSetupVerify
-            ? { setupId: totpSetupId, code: totpCodeInput }
-            : { contact: authContact, code: totpCodeInput },
-        ),
-      });
-      const data = (await resp.json()) as {
-        error?: string;
-        verified?: boolean;
-        method?: ContactMethod;
-        maskedContact?: string;
-        contactHash?: string;
-        verifiedAt?: string;
-      };
-      if (!resp.ok || !data.verified || !data.contactHash || !data.maskedContact || !data.method) {
-        setOtpError(data.error || t.errorGeneric);
-        return;
-      }
-      const nextVerified: VerifiedContact = {
-        method: data.method,
-        maskedContact: data.maskedContact,
-        contactHash: data.contactHash,
-        verifiedAt: data.verifiedAt || new Date().toISOString(),
-      };
-      setVerified(nextVerified);
-      setTotpSetupId(null);
-      setTotpSecret(null);
-      setTotpUri(null);
-      setTotpCodeInput('');
-      try {
-        localStorage.setItem(STORAGE_CONTACT_KEY, JSON.stringify(nextVerified));
-      } catch {
-        // ignore storage restrictions
-      }
-    } catch {
-      setOtpError(t.errorGeneric);
-    } finally {
-      setTotpLoading(false);
-    }
-  }
-
-  async function handleCopyTotpKey() {
-    if (!totpSecret) return;
-    try {
-      await navigator.clipboard.writeText(totpSecret);
-      setKeyCopied(true);
-      window.setTimeout(() => setKeyCopied(false), 2000);
-    } catch {
-      // ignore if clipboard unavailable
-    }
-  }
-
-  function handleResetContact() {
-    setVerified(null);
-    setChallengeId(null);
-    setPreviewCode(null);
-    setOtpInput('');
-    setTotpSetupId(null);
-    setTotpSecret(null);
-    setTotpUri(null);
-    setTotpCodeInput('');
-    setOtpError(null);
-    try {
-      localStorage.removeItem(STORAGE_CONTACT_KEY);
-    } catch {
-      // ignore
-    }
-  }
-
   async function handleIssueToken() {
-    if (!verified) return;
     setIssueError(null);
     setIssuingBusy(true);
     try {
+      const contactHash = await generateOneTimeDeviceHash();
+      const walkInContact: VerifiedContact = {
+        method: 'mobile',
+        maskedContact: t.deviceWalkInLabel.slice(0, 40),
+        contactHash,
+        verifiedAt: new Date().toISOString(),
+      };
       const serviceType: ServiceType = t.reasons[selectedReason].group;
       const created = await issueDigitalToken({
-        verified,
+        verified: walkInContact,
         serviceType,
         serviceReason: selectedReason,
         priority,
         citizenName,
         language: lang,
       });
+
+      const qrValue =
+        typeof window !== 'undefined'
+          ? `${window.location.origin}/?id=${encodeURIComponent(created.id)}&token=${encodeURIComponent(created.tokenNumber)}`
+          : `CIVICID:${created.tokenNumber}:${created.id}`;
+
+      const savedEntry: SavedLocalToken = {
+        id: created.id,
+        tokenNumber: created.tokenNumber,
+        serviceType,
+        serviceReason: selectedReason,
+        priority,
+        citizenName: citizenName.trim().slice(0, 60),
+        contactHash,
+        issuedAtIso: new Date().toISOString(),
+        qrValue,
+      };
+
+      const nextList = [savedEntry, ...savedTokens.filter((s) => s.id !== created.id)].slice(0, 10);
+      setSavedTokens(nextList);
+      writeSavedTokens(nextList);
+
       setFallbackToken(created);
       setActiveTokenId(created.id);
       setReleaseRequested(false);
+      setDownloadDone(false);
       try {
-        localStorage.setItem(STORAGE_TOKEN_KEY, created.id);
+        localStorage.setItem(STORAGE_ACTIVE_TOKEN_KEY, created.id);
       } catch {
         // ignore
       }
@@ -519,10 +277,12 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
   }
 
   async function handleReleaseRequest() {
-    if (!activeToken || !verified) return;
+    if (!activeToken) return;
+    const hash = activeSaved?.contactHash || activeToken.contactHash;
+    if (!hash) return;
     setReleaseBusy(true);
     try {
-      await requestTokenCancellation(activeToken, verified.contactHash);
+      await requestTokenCancellation(activeToken, hash);
       setReleaseRequested(true);
     } catch (err) {
       console.error(err);
@@ -536,22 +296,161 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
     setActiveTokenId(null);
     setFallbackToken(null);
     setReleaseRequested(false);
+    setDownloadDone(false);
     try {
-      localStorage.removeItem(STORAGE_TOKEN_KEY);
+      localStorage.removeItem(STORAGE_ACTIVE_TOKEN_KEY);
     } catch {
       // ignore
     }
   }
 
-  const shareUrl =
-    typeof window !== 'undefined' && activeToken
-      ? `${window.location.origin}/?token=${encodeURIComponent(activeToken.tokenNumber)}`
-      : 'https://civicid.queue';
+  function handleOpenSavedToken(entry: SavedLocalToken) {
+    setActiveTokenId(entry.id);
+    setReleaseRequested(false);
+    setDownloadDone(false);
+    try {
+      localStorage.setItem(STORAGE_ACTIVE_TOKEN_KEY, entry.id);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleDownloadPassPng() {
+    if (!activeToken) return;
+    const svgEl = document.getElementById('token-qr-svg');
+    if (!svgEl) return;
+
+    const svgData = new XMLSerializer().serializeToString(svgEl);
+    const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+
+    try {
+      const qrImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = url;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 720;
+      canvas.height = 1040;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      // Outer background
+      ctx.fillStyle = '#F6F8FA';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Ticket card
+      ctx.fillStyle = '#FFFFFF';
+      drawRoundedRect(ctx, 40, 40, 640, 960, 32);
+      ctx.fill();
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Header band
+      ctx.fillStyle = '#0F172A';
+      ctx.save();
+      drawRoundedRect(ctx, 40, 40, 640, 160, 32);
+      ctx.clip();
+      ctx.fillRect(40, 40, 640, 160);
+      ctx.restore();
+      ctx.fillRect(40, 160, 640, 40);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 30px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(settings.departmentName, 360, 108);
+
+      ctx.fillStyle = '#CBD5E1';
+      ctx.font = '20px sans-serif';
+      ctx.fillText(settings.branchLocation, 360, 148);
+
+      // Service line
+      ctx.fillStyle = '#475569';
+      ctx.font = '600 22px sans-serif';
+      const serviceTitle = t.reasons[activeToken.serviceReason].title;
+      ctx.fillText(
+        activeToken.priority ? `${serviceTitle} · ${t.priorityShort}` : serviceTitle,
+        360,
+        262,
+      );
+
+      // Giant token number
+      ctx.fillStyle = '#0F172A';
+      ctx.font = 'bold 118px monospace';
+      ctx.fillText(activeToken.tokenNumber, 360, 392);
+
+      // Optional visitor label
+      if (activeToken.citizenName) {
+        ctx.fillStyle = '#334155';
+        ctx.font = '500 24px sans-serif';
+        ctx.fillText(activeToken.citizenName, 360, 442);
+      }
+
+      // Dashed tear divider
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([10, 10]);
+      ctx.beginPath();
+      ctx.moveTo(76, 488);
+      ctx.lineTo(644, 488);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // QR frame
+      ctx.fillStyle = '#FFFFFF';
+      drawRoundedRect(ctx, 180, 524, 360, 360, 20);
+      ctx.fill();
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.drawImage(qrImg, 204, 548, 312, 312);
+
+      // Footer copy
+      const issuedDate = activeSaved?.issuedAtIso
+        ? new Date(activeSaved.issuedAtIso).toLocaleString()
+        : new Date().toLocaleString();
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '600 20px sans-serif';
+      ctx.fillText(t.showQrHint, 360, 930);
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = '18px monospace';
+      ctx.fillText(`${t.ticketIssuedAt}: ${issuedDate}`, 360, 968);
+
+      const pngUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.href = pngUrl;
+      link.download = `CivicID-Token-${activeToken.tokenNumber}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setDownloadDone(true);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  const qrValue =
+    activeSaved?.qrValue ||
+    (typeof window !== 'undefined' && activeToken
+      ? `${window.location.origin}/?id=${encodeURIComponent(activeToken.id)}&token=${encodeURIComponent(activeToken.tokenNumber)}`
+      : activeToken
+        ? `CIVICID:${activeToken.tokenNumber}:${activeToken.id}`
+        : 'https://civicid.queue');
+
+  const issuedTimeLabel = activeSaved?.issuedAtIso
+    ? new Date(activeSaved.issuedAtIso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    : null;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-10 space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
-        {/* Left editorial civic visual (desktop-first context, compact on mobile) */}
+        {/* Left editorial civic visual (desktop) */}
         <section className="lg:col-span-5 hidden lg:flex flex-col justify-between rounded-2xl overflow-hidden bg-[#0F172A] relative min-h-[540px]">
           <img
             src="/src/assets/images/civic_hall_interior_1797867876225.jpg"
@@ -589,7 +488,7 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
           </div>
         </section>
 
-        {/* Right interactive Citizen Workflow */}
+        {/* Right: Direct One-Time QR Token Generator (no sign-in needed) */}
         <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-8 flex flex-col justify-between">
           <div>
             {/* Compact Mobile Headline */}
@@ -600,431 +499,11 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
               <h1 className="text-2xl font-bold text-slate-900 leading-snug">{t.heroTitle}</h1>
             </div>
 
-            {/* Clean Step Progress Bar */}
-            <div className="flex items-center gap-2 border-b border-slate-100 pb-4 mb-6 text-xs font-medium overflow-x-auto">
-              {[
-                { key: 'verify', label: t.stepVerify },
-                { key: 'service', label: t.stepService },
-                { key: 'ticket', label: t.stepTicket },
-              ].map((step, idx) => {
-                const isActive = currentStep === step.key;
-                const isDone =
-                  (step.key === 'verify' && (currentStep === 'service' || currentStep === 'ticket')) ||
-                  (step.key === 'service' && currentStep === 'ticket');
-                return (
-                  <div key={step.key} className="flex items-center gap-2 whitespace-nowrap shrink-0">
-                    {idx > 0 && <span className="text-slate-300" aria-hidden="true">/</span>}
-                    <span
-                      className={
-                        isActive
-                          ? 'text-[#1D4ED8] font-semibold'
-                          : isDone
-                            ? 'text-emerald-700'
-                            : 'text-slate-400'
-                      }
-                    >
-                      {step.label}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* STEP 1: OTP Verification */}
-            {currentStep === 'verify' && (
+            {!activeToken ? (
               <div className="space-y-5">
                 <div>
-                  <h2 className="text-xl font-bold text-slate-900">{t.verifyTitle}</h2>
-                  <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">{t.verifySubtitle}</p>
-                </div>
-
-                {/* 3-Way Verification Toggle: Mobile / Email (Google, Microsoft, OTP) / Authenticator */}
-                <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVerifyTab('mobile');
-                      setMethod('mobile');
-                      setChallengeId(null);
-                      setPreviewCode(null);
-                      setOtpError(null);
-                    }}
-                    className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap px-2 ${
-                      verifyTab === 'mobile'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Phone className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{t.methodMobile}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVerifyTab('email');
-                      setMethod('email');
-                      setChallengeId(null);
-                      setPreviewCode(null);
-                      setOtpError(null);
-                    }}
-                    className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap px-2 ${
-                      verifyTab === 'email'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Mail className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{t.methodEmail}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVerifyTab('authenticator');
-                      setChallengeId(null);
-                      setPreviewCode(null);
-                      setOtpError(null);
-                    }}
-                    className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap px-2 ${
-                      verifyTab === 'authenticator'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <KeyRound className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{t.methodAuthenticator}</span>
-                  </button>
-                </div>
-
-                {verifyTab === 'authenticator' ? (
-                  <div className="space-y-4">
-                    <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAuthMode('setup');
-                          setOtpError(null);
-                          setTotpCodeInput('');
-                        }}
-                        className={`flex-1 min-h-[38px] rounded-md text-xs font-semibold transition-colors whitespace-nowrap px-2 ${
-                          authMode === 'setup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {t.authSetupTab}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAuthMode('existing');
-                          setOtpError(null);
-                          setTotpCodeInput('');
-                        }}
-                        className={`flex-1 min-h-[38px] rounded-md text-xs font-semibold transition-colors whitespace-nowrap px-2 ${
-                          authMode === 'existing' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {t.authExistingTab}
-                      </button>
-                    </div>
-
-                    {authMode === 'setup' && !totpSetupId ? (
-                      <form onSubmit={handleStartTotpSetup} className="space-y-4">
-                        <p className="text-xs text-slate-600 leading-relaxed">{t.authMemoryNote}</p>
-                        <div>
-                          <label htmlFor="auth-contact" className="block text-sm font-medium text-slate-700 mb-1.5">
-                            {t.authContactLabel}
-                          </label>
-                          <input
-                            id="auth-contact"
-                            type="text"
-                            required
-                            value={authContact}
-                            onChange={(e) => setAuthContact(e.target.value)}
-                            placeholder={t.authContactPlaceholder}
-                            className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
-                          />
-                        </div>
-
-                        {otpError && (
-                          <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
-                            {otpError}
-                          </p>
-                        )}
-
-                        <button
-                          type="submit"
-                          disabled={totpLoading || authContact.trim().length < 5}
-                          className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] disabled:opacity-50 transition-colors"
-                        >
-                          {totpLoading ? t.loading : t.authStartSetup}
-                        </button>
-                      </form>
-                    ) : (
-                      <form onSubmit={handleVerifyTotp} className="space-y-4">
-                        {authMode === 'setup' && totpUri && totpSecret && (
-                          <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 flex flex-col sm:flex-row items-center gap-4">
-                            <div className="bg-white p-2.5 rounded-xl border border-slate-200 shrink-0">
-                              <QRCodeSVG value={totpUri} size={136} level="M" />
-                            </div>
-                            <div className="space-y-2 text-center sm:text-start flex-1 min-w-0">
-                              <p className="text-xs text-slate-700 leading-relaxed">{t.authScanQrHint}</p>
-                              <div className="font-mono text-xs text-slate-900 bg-white border border-slate-200 rounded-lg px-3 py-2 break-all select-all">
-                                {totpSecret}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyTotpKey()}
-                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8] hover:underline"
-                              >
-                                {keyCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                                <span>{keyCopied ? t.authKeyCopied : t.authCopyKey}</span>
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {authMode === 'existing' && (
-                          <div>
-                            <label htmlFor="auth-contact-existing" className="block text-sm font-medium text-slate-700 mb-1.5">
-                              {t.authContactLabel}
-                            </label>
-                            <input
-                              id="auth-contact-existing"
-                              type="text"
-                              required
-                              value={authContact}
-                              onChange={(e) => setAuthContact(e.target.value)}
-                              placeholder={t.authContactPlaceholder}
-                              className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
-                            />
-                          </div>
-                        )}
-
-                        <div>
-                          <label htmlFor="totp-code" className="block text-sm font-medium text-slate-700 mb-1.5">
-                            {t.authEnterCodeLabel}
-                          </label>
-                          <input
-                            id="totp-code"
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            maxLength={6}
-                            pattern="\d{6}"
-                            required
-                            value={totpCodeInput}
-                            onChange={(e) => setTotpCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                            placeholder="000000"
-                            className="w-full min-h-[54px] px-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-2xl font-mono tabular-nums tracking-[0.35em] text-center focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
-                          />
-                        </div>
-
-                        {otpError && (
-                          <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
-                            {otpError}
-                          </p>
-                        )}
-
-                        <button
-                          type="submit"
-                          disabled={totpLoading || totpCodeInput.length !== 6}
-                          className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] disabled:opacity-50 transition-colors"
-                        >
-                          {totpLoading ? t.verifyingOtp : t.authVerifyBtn}
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                ) : !challengeId ? (
-                  <div className="space-y-4">
-                    {verifyTab === 'email' && (
-                      <>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <button
-                            type="button"
-                            disabled={googleLoading || microsoftLoading || otpLoading}
-                            onClick={() => void handleGoogleCitizenSignIn()}
-                            className="w-full min-h-[48px] px-4 py-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50 transition-colors flex items-center justify-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]/40"
-                          >
-                            <svg className="w-4.5 h-4.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
-                              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-                            </svg>
-                            <span className="truncate">{googleLoading ? t.signingInGoogle : t.continueWithGoogle}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={googleLoading || microsoftLoading || otpLoading}
-                            onClick={() => void handleMicrosoftCitizenSignIn()}
-                            className="w-full min-h-[48px] px-4 py-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50 transition-colors flex items-center justify-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]/40"
-                          >
-                            <svg className="w-4 h-4 shrink-0" viewBox="0 0 21 21" aria-hidden="true">
-                              <rect x="1" y="1" width="9" height="9" fill="#F25022" />
-                              <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
-                              <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
-                              <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
-                            </svg>
-                            <span className="truncate">{microsoftLoading ? t.signingInMicrosoft : t.continueWithMicrosoft}</span>
-                          </button>
-                        </div>
-
-                        <div className="relative flex items-center py-0.5">
-                          <div className="flex-grow border-t border-slate-200" />
-                          <span className="mx-3 text-xs text-slate-500 whitespace-nowrap shrink-0">
-                            {t.orUseEmailOtp}
-                          </span>
-                          <div className="flex-grow border-t border-slate-200" />
-                        </div>
-                      </>
-                    )}
-
-                    <form onSubmit={handleRequestOtp} className="space-y-4">
-                      <div>
-                        <label htmlFor="citizen-contact" className="block text-sm font-medium text-slate-700 mb-1.5">
-                          {method === 'mobile' ? t.methodMobile : t.methodEmail}
-                        </label>
-                        <input
-                          id="citizen-contact"
-                          type={method === 'mobile' ? 'tel' : 'email'}
-                          inputMode={method === 'mobile' ? 'tel' : 'email'}
-                          autoComplete={method === 'mobile' ? 'tel' : 'email'}
-                          required
-                          value={contactInput}
-                          onChange={(e) => setContactInput(e.target.value)}
-                          placeholder={method === 'mobile' ? t.mobilePlaceholder : t.emailPlaceholder}
-                          className="w-full min-h-[48px] px-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-base focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
-                        />
-                      </div>
-
-                      {otpError && (
-                        <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
-                          {otpError}
-                        </p>
-                      )}
-
-                      <button
-                        type="submit"
-                        disabled={otpLoading || googleLoading || microsoftLoading || contactInput.trim().length < 5}
-                        className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-                      >
-                        <span>{otpLoading ? t.sendingOtp : t.sendOtp}</span>
-                        <ArrowRight className="w-4 h-4 shrink-0" />
-                      </button>
-                    </form>
-                  </div>
-                ) : (
-                  <form onSubmit={handleVerifyOtp} className="space-y-4">
-                    <div className="flex items-center justify-between text-sm text-slate-600">
-                      <span>
-                        {t.otpSentTo}{' '}
-                        <strong className="font-mono text-slate-900">{maskedPending}</strong>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setChallengeId(null);
-                          setPreviewCode(null);
-                          setOtpError(null);
-                        }}
-                        className="text-[#1D4ED8] hover:underline font-medium whitespace-nowrap shrink-0"
-                      >
-                        {t.changeContact}
-                      </button>
-                    </div>
-
-                    {previewCode && (
-                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 flex items-center justify-between gap-4">
-                        <div className="text-xs text-amber-900 space-y-1">
-                          <div className="font-semibold">{t.otpPreviewTitle}</div>
-                          <p className="text-amber-800">{t.otpPreviewNote}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setOtpInput(previewCode)}
-                          className="font-mono tabular-nums text-xl font-bold text-amber-950 bg-white border border-amber-300 px-3.5 py-2 rounded-lg hover:bg-amber-100 transition-colors shrink-0"
-                          title="Tap to autofill code"
-                        >
-                          {previewCode}
-                        </button>
-                      </div>
-                    )}
-
-                    <div>
-                      <label htmlFor="citizen-otp" className="block text-sm font-medium text-slate-700 mb-1.5">
-                        {t.enterOtpLabel}
-                      </label>
-                      <input
-                        id="citizen-otp"
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        maxLength={6}
-                        pattern="\d{6}"
-                        required
-                        value={otpInput}
-                        onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        placeholder="000000"
-                        className="w-full min-h-[54px] px-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-2xl font-mono tabular-nums tracking-[0.35em] text-center focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
-                      />
-                    </div>
-
-                    {otpError && (
-                      <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
-                        {otpError}
-                      </p>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={otpLoading || otpInput.length !== 6}
-                      className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] disabled:opacity-50 transition-colors"
-                    >
-                      {otpLoading ? t.verifyingOtp : t.verifyOtp}
-                    </button>
-
-                    <div className="text-center">
-                      <button
-                        type="button"
-                        disabled={cooldown > 0 || otpLoading}
-                        onClick={() => void handleRequestOtp()}
-                        className="text-xs font-medium text-slate-600 hover:text-[#1D4ED8] disabled:text-slate-400"
-                      >
-                        {cooldown > 0 ? `${t.resendOtp} (${cooldown}s)` : t.resendOtp}
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                <p className="text-xs text-slate-500 pt-2 border-t border-slate-100">
-                  <strong className="text-slate-700">{t.lookupExistingTitle}</strong> {t.lookupExistingHint}
-                </p>
-              </div>
-            )}
-
-            {/* STEP 2: Service Selection */}
-            {currentStep === 'service' && verified && (
-              <div className="space-y-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <h2 className="text-xl font-bold text-slate-900">{t.chooseServiceTitle}</h2>
-                    <p className="text-sm text-slate-600 mt-1">{t.chooseServiceSubtitle}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleResetContact}
-                    className="text-xs text-slate-500 hover:text-slate-900 underline whitespace-nowrap shrink-0 mt-1"
-                  >
-                    {t.changeContact}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2 text-xs text-emerald-700 font-medium">
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <span>
-                    {t.verifiedAs}: <span className="font-mono">{verified.maskedContact}</span>
-                  </span>
+                  <h2 className="text-xl font-bold text-slate-900">{t.chooseServiceTitle}</h2>
+                  <p className="text-sm text-slate-600 mt-1">{t.oneTimeNotice}</p>
                 </div>
 
                 {/* Issuing services */}
@@ -1128,16 +607,46 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
                   type="button"
                   disabled={issuingBusy}
                   onClick={() => void handleIssueToken()}
-                  className="w-full min-h-[50px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+                  className="w-full min-h-[52px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
                 >
                   <Ticket className="w-4 h-4 shrink-0" />
                   <span>{issuingBusy ? t.creatingToken : t.getTokenBtn}</span>
                 </button>
-              </div>
-            )}
 
-            {/* STEP 3: Digital Boarding-Pass Token */}
-            {currentStep === 'ticket' && activeToken && (
+                {/* Saved Tokens on This Device */}
+                {savedTokens.length > 0 && (
+                  <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                    <div className="text-xs font-semibold text-slate-500">{t.savedTokensHeading}</div>
+                    <div className="divide-y divide-slate-100">
+                      {savedTokens.slice(0, 4).map((entry) => {
+                        const liveTok = tokens.find((tk) => tk.id === entry.id);
+                        const statusLabel = liveTok ? t.tokenStatuses[liveTok.status] : t.savedToDevice;
+                        return (
+                          <div key={entry.id} className="py-2.5 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span className="font-mono tabular-nums font-bold text-slate-900">
+                                {entry.tokenNumber}
+                              </span>
+                              <span className="text-xs text-slate-600 truncate">
+                                {t.reasons[entry.serviceReason].title} <span aria-hidden="true">·</span> {statusLabel}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSavedToken(entry)}
+                              className="min-h-[36px] px-3 rounded-lg border border-slate-200 text-xs font-semibold text-[#1D4ED8] hover:bg-slate-50 whitespace-nowrap shrink-0"
+                            >
+                              {t.openSavedToken}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Generated One-Time QR Token Pass */
               <div className="space-y-5">
                 {activeToken.status === 'called' && activeToken.counterNumber && (
                   <div className="rounded-xl bg-[#1D4ED8] text-white p-5 text-center animate-call-highlight">
@@ -1163,26 +672,33 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
                     <div className="font-mono tabular-nums text-5xl sm:text-6xl font-bold tracking-tight text-slate-900">
                       {activeToken.tokenNumber}
                     </div>
+                    {activeToken.citizenName && (
+                      <div className="text-sm font-medium text-slate-700">{activeToken.citizenName}</div>
+                    )}
                     <div className="flex flex-wrap items-center gap-2 text-sm">
                       <span
                         className={
                           activeToken.status === 'called'
                             ? 'font-semibold text-[#1D4ED8]'
-                            : activeToken.status === 'serving'
+                            : activeToken.status === 'serving' || activeToken.status === 'completed'
                               ? 'font-semibold text-emerald-700'
                               : activeToken.status === 'hold'
                                 ? 'font-semibold text-amber-700'
-                                : activeToken.status === 'completed'
-                                  ? 'font-semibold text-emerald-700'
-                                  : activeToken.status === 'noshow' || activeToken.status === 'cancelled'
-                                    ? 'font-semibold text-red-700'
-                                    : 'font-semibold text-slate-800'
+                                : activeToken.status === 'noshow' || activeToken.status === 'cancelled'
+                                  ? 'font-semibold text-red-700'
+                                  : 'font-semibold text-slate-800'
                         }
                       >
                         {t.tokenStatuses[activeToken.status]}
                       </span>
-                      <span className="text-slate-300" aria-hidden="true">·</span>
-                      <span className="text-slate-600 font-mono text-xs">{activeToken.maskedContact}</span>
+                      {issuedTimeLabel && (
+                        <>
+                          <span className="text-slate-300" aria-hidden="true">·</span>
+                          <span className="text-slate-500 text-xs tabular-nums">
+                            {t.ticketIssuedAt} {issuedTimeLabel}
+                          </span>
+                        </>
+                      )}
                       {activeToken.counterNumber && (
                         <>
                           <span className="text-slate-300" aria-hidden="true">·</span>
@@ -1192,13 +708,17 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
                         </>
                       )}
                     </div>
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 pt-1">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>{downloadDone ? t.passDownloaded : t.savedToDevice}</span>
+                    </div>
                   </div>
 
                   <div className="flex flex-col items-center gap-2 shrink-0">
-                    <div className="bg-white p-2.5 rounded-xl border border-slate-200">
-                      <QRCodeSVG value={shareUrl} size={96} level="M" />
+                    <div className="bg-white p-3 rounded-xl border border-slate-200">
+                      <QRCodeSVG id="token-qr-svg" value={qrValue} size={136} level="M" />
                     </div>
-                    <span className="text-[11px] text-slate-500 text-center max-w-[120px] leading-tight">
+                    <span className="text-[11px] text-slate-500 text-center max-w-[152px] leading-tight">
                       {t.showQrHint}
                     </span>
                   </div>
@@ -1228,11 +748,32 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
                   </div>
                 )}
 
+                {/* Primary Save-to-Device + Utility Actions */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadPassPng()}
+                    className="min-h-[48px] px-5 py-2.5 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span>{t.saveToDevice}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="min-h-[48px] px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Printer className="w-4 h-4 shrink-0" />
+                    <span>{t.printToken}</span>
+                  </button>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
                     type="button"
                     onClick={() => setSoundEnabled((s) => !s)}
-                    className="min-h-[44px] px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors flex items-center gap-2"
+                    className="min-h-[42px] px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors flex items-center gap-2"
                   >
                     {soundEnabled ? <Bell className="w-4 h-4 text-[#1D4ED8]" /> : <BellOff className="w-4 h-4 text-slate-400" />}
                     <span>{soundEnabled ? t.soundAlertOn : t.soundAlertOff}</span>
@@ -1243,22 +784,20 @@ export function CitizenPortal({ lang, counters, tokens, settings }: CitizenPorta
                       type="button"
                       disabled={releaseBusy}
                       onClick={() => void handleReleaseRequest()}
-                      className="min-h-[44px] px-4 py-2 rounded-lg border border-red-200 text-sm font-medium text-red-700 hover:bg-red-50 transition-colors"
+                      className="min-h-[42px] px-3.5 py-2 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50 transition-colors"
                     >
                       {t.releaseTicket}
                     </button>
                   )}
 
-                  {['completed', 'noshow', 'cancelled'].includes(activeToken.status) && (
-                    <button
-                      type="button"
-                      onClick={handleTakeAnother}
-                      className="min-h-[44px] px-5 py-2 rounded-lg bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] transition-colors flex items-center gap-2"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      <span>{t.takeAnotherToken}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleTakeAnother}
+                    className="min-h-[42px] px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{t.takeAnotherToken}</span>
+                  </button>
                 </div>
               </div>
             )}

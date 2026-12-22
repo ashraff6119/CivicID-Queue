@@ -64,6 +64,120 @@ interface EnrolledTotp {
 const pendingTotpSetups = new Map<string, PendingTotpSetup>();
 const enrolledTotps = new Map<string, EnrolledTotp>();
 
+// Staff Portal Authentication (scrypt-hashed credentials + in-memory Bearer sessions)
+type StaffRole = 'admin' | 'agent';
+
+interface FixedStaffDefinition {
+  username: string;
+  displayName: string;
+  role: StaffRole;
+  assignedCounterId: string | null;
+}
+
+const FIXED_STAFF_ACCOUNTS: FixedStaffDefinition[] = [
+  { username: 'admin', displayName: 'Department Admin', role: 'admin', assignedCounterId: null },
+  { username: 'counter1', displayName: 'Counter 1', role: 'agent', assignedCounterId: 'counter-1' },
+  { username: 'counter2', displayName: 'Counter 2', role: 'agent', assignedCounterId: 'counter-2' },
+  { username: 'counter3', displayName: 'Counter 3', role: 'agent', assignedCounterId: 'counter-3' },
+  { username: 'counter4', displayName: 'Counter 4', role: 'agent', assignedCounterId: 'counter-4' },
+  { username: 'counter5', displayName: 'Counter 5', role: 'agent', assignedCounterId: 'counter-5' },
+  { username: 'counter6', displayName: 'Counter 6', role: 'agent', assignedCounterId: 'counter-6' },
+  { username: 'info', displayName: 'Information Desk', role: 'agent', assignedCounterId: 'counter-info' },
+];
+
+const FIXED_STAFF_MAP = new Map<string, FixedStaffDefinition>(
+  FIXED_STAFF_ACCOUNTS.map((a) => [a.username, a]),
+);
+
+interface StaffUserRecord {
+  username: string;
+  displayName: string;
+  role: StaffRole;
+  assignedCounterId: string | null;
+  saltHex: string;
+  passwordHashHex: string;
+  createdAt: string;
+}
+
+interface StaffSession {
+  token: string;
+  username: string;
+  displayName: string;
+  role: StaffRole;
+  assignedCounterId: string | null;
+  expiresAt: number;
+}
+
+const STAFF_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const staffUsers = new Map<string, StaffUserRecord>();
+const staffSessions = new Map<string, StaffSession>();
+const loginFailures = new Map<string, { count: number; lockUntil: number }>();
+
+function hashPasswordScrypt(password: string, saltHex?: string): { saltHex: string; hashHex: string } {
+  const salt = saltHex ? Buffer.from(saltHex, 'hex') : crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 64);
+  return { saltHex: salt.toString('hex'), hashHex: hash.toString('hex') };
+}
+
+function verifyPasswordScrypt(password: string, saltHex: string, expectedHashHex: string): boolean {
+  const actual = crypto.scryptSync(password, Buffer.from(saltHex, 'hex'), 64);
+  const expected = Buffer.from(expectedHashHex, 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
+function getEnvAdminConfig(): { username: string; password: string } | null {
+  const u = process.env.STAFF_ADMIN_USERNAME?.trim();
+  const p = process.env.STAFF_ADMIN_PASSWORD;
+  if (u && p && p.length >= 4) {
+    return { username: u.toLowerCase(), password: p };
+  }
+  return null;
+}
+
+function timingSafeTextEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  const maxLen = Math.max(ab.length, bb.length, 1);
+  const ap = Buffer.alloc(maxLen);
+  const bp = Buffer.alloc(maxLen);
+  ab.copy(ap);
+  bb.copy(bp);
+  return ab.length === bb.length && crypto.timingSafeEqual(ap, bp);
+}
+
+function createStaffSession(user: {
+  username: string;
+  displayName: string;
+  role: StaffRole;
+  assignedCounterId: string | null;
+}): StaffSession {
+  const token = crypto.randomBytes(32).toString('hex');
+  const session: StaffSession = {
+    token,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    assignedCounterId: user.assignedCounterId,
+    expiresAt: Date.now() + STAFF_SESSION_TTL_MS,
+  };
+  staffSessions.set(token, session);
+  return session;
+}
+
+function extractStaffSession(req: express.Request): StaffSession | null {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  const session = staffSessions.get(token);
+  if (!session) return null;
+  if (Date.now() > session.expiresAt) {
+    staffSessions.delete(token);
+    return null;
+  }
+  return session;
+}
+
 function base32Encode(buffer: Buffer): string {
   let bits = 0;
   let value = 0;
@@ -187,6 +301,9 @@ function cleanupExpired() {
   }
   for (const [id, setup] of pendingTotpSetups.entries()) {
     if (setup.expiresAt < now) pendingTotpSetups.delete(id);
+  }
+  for (const [token, session] of staffSessions.entries()) {
+    if (session.expiresAt < now) staffSessions.delete(token);
   }
   for (const [key, ts] of hourlyRequestsByContact.entries()) {
     const recent = ts.filter((t) => now - t < 60 * 60 * 1000);
@@ -589,6 +706,272 @@ async function createApp() {
       contactHash: enrolled.contactHash,
       verifiedAt: new Date().toISOString(),
     });
+  });
+
+  // Staff Portal Auth Routes
+  app.get('/api/staff/status', (_req, res) => {
+    const hasEnvAdmin = Boolean(getEnvAdminConfig());
+    const hasBootstrappedAdmin = Array.from(staffUsers.values()).some((u) => u.role === 'admin');
+    const configuredUsernames = FIXED_STAFF_ACCOUNTS
+      .filter((a) => staffUsers.has(a.username) || (a.username === 'admin' && hasEnvAdmin))
+      .map((a) => a.username);
+    res.json({
+      needsSetup: !hasEnvAdmin && !hasBootstrappedAdmin,
+      configuredUsernames,
+    });
+  });
+
+  app.post('/api/staff/bootstrap', (req, res) => {
+    const hasEnvAdmin = Boolean(getEnvAdminConfig());
+    const hasBootstrappedAdmin = Array.from(staffUsers.values()).some((u) => u.role === 'admin');
+    if (hasEnvAdmin || hasBootstrappedAdmin) {
+      res.status(409).json({ error: 'Admin account is already configured. Please sign in.' });
+      return;
+    }
+
+    const passwordRaw = req.body?.password;
+    const displayNameRaw = req.body?.displayName;
+
+    if (typeof passwordRaw !== 'string' || passwordRaw.length < 4 || passwordRaw.length > 128) {
+      res.status(400).json({ error: 'Password must be at least 4 characters.' });
+      return;
+    }
+
+    const username = 'admin';
+    const displayName =
+      typeof displayNameRaw === 'string' && displayNameRaw.trim().length > 0
+        ? displayNameRaw.trim().slice(0, 60)
+        : 'Department Admin';
+    const { saltHex, hashHex } = hashPasswordScrypt(passwordRaw);
+
+    staffUsers.set(username, {
+      username,
+      displayName,
+      role: 'admin',
+      assignedCounterId: null,
+      saltHex,
+      passwordHashHex: hashHex,
+      createdAt: new Date().toISOString(),
+    });
+
+    const session = createStaffSession({
+      username,
+      displayName,
+      role: 'admin',
+      assignedCounterId: null,
+    });
+    res.status(201).json({
+      token: session.token,
+      user: {
+        username: session.username,
+        displayName: session.displayName,
+        role: session.role,
+        assignedCounterId: session.assignedCounterId,
+      },
+    });
+  });
+
+  app.post('/api/staff/login', (req, res) => {
+    const usernameRaw = req.body?.username;
+    const passwordRaw = req.body?.password;
+
+    if (typeof usernameRaw !== 'string' || typeof passwordRaw !== 'string') {
+      res.status(400).json({ error: 'Select a staff account and enter your password.' });
+      return;
+    }
+
+    const username = usernameRaw.trim().toLowerCase();
+    if (!FIXED_STAFF_MAP.has(username) || !passwordRaw) {
+      res.status(400).json({ error: 'Select a valid staff account and enter your password.' });
+      return;
+    }
+
+    const now = Date.now();
+    const failRecord = loginFailures.get(username);
+    if (failRecord && failRecord.lockUntil > now) {
+      const waitSec = Math.ceil((failRecord.lockUntil - now) / 1000);
+      res.status(429).json({ error: `Too many failed attempts. Try again in ${waitSec}s.` });
+      return;
+    }
+
+    const envAdmin = getEnvAdminConfig();
+    if (
+      username === 'admin' &&
+      envAdmin &&
+      timingSafeTextEqual(passwordRaw, envAdmin.password)
+    ) {
+      loginFailures.delete(username);
+      const session = createStaffSession({
+        username: 'admin',
+        displayName: 'Department Admin',
+        role: 'admin',
+        assignedCounterId: null,
+      });
+      res.json({
+        token: session.token,
+        user: {
+          username: session.username,
+          displayName: session.displayName,
+          role: session.role,
+          assignedCounterId: session.assignedCounterId,
+        },
+      });
+      return;
+    }
+
+    const record = staffUsers.get(username);
+    if (record && verifyPasswordScrypt(passwordRaw, record.saltHex, record.passwordHashHex)) {
+      loginFailures.delete(username);
+      const session = createStaffSession({
+        username: record.username,
+        displayName: record.displayName,
+        role: record.role,
+        assignedCounterId: record.assignedCounterId,
+      });
+      res.json({
+        token: session.token,
+        user: {
+          username: session.username,
+          displayName: session.displayName,
+          role: session.role,
+          assignedCounterId: session.assignedCounterId,
+        },
+      });
+      return;
+    }
+
+    const nextCount = (failRecord?.count || 0) + 1;
+    if (nextCount >= MAX_ATTEMPTS) {
+      loginFailures.set(username, { count: 0, lockUntil: now + 60 * 1000 });
+    } else {
+      loginFailures.set(username, { count: nextCount, lockUntil: 0 });
+    }
+    res.status(401).json({
+      error: !record && !(username === 'admin' && envAdmin)
+        ? 'Password not configured for this counter account yet. Ask the admin to set it in Counter Management.'
+        : 'Invalid username or password.',
+    });
+  });
+
+  app.get('/api/staff/me', (req, res) => {
+    const session = extractStaffSession(req);
+    if (!session) {
+      res.status(401).json({ error: 'Not authenticated.' });
+      return;
+    }
+    res.json({
+      user: {
+        username: session.username,
+        displayName: session.displayName,
+        role: session.role,
+        assignedCounterId: session.assignedCounterId,
+      },
+    });
+  });
+
+  app.post('/api/staff/logout', (req, res) => {
+    const session = extractStaffSession(req);
+    if (session) {
+      staffSessions.delete(session.token);
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/staff/users', (req, res) => {
+    const session = extractStaffSession(req);
+    if (!session || session.role !== 'admin') {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+    const list = Array.from(staffUsers.values()).map((u) => ({
+      username: u.username,
+      displayName: u.displayName,
+      role: u.role,
+      assignedCounterId: u.assignedCounterId,
+      createdAt: u.createdAt,
+    }));
+    res.json({ users: list });
+  });
+
+  app.post('/api/staff/users', (req, res) => {
+    const session = extractStaffSession(req);
+    if (!session || session.role !== 'admin') {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+
+    const usernameRaw = req.body?.username;
+    const passwordRaw = req.body?.password;
+    const displayNameRaw = req.body?.displayName;
+
+    if (typeof usernameRaw !== 'string') {
+      res.status(400).json({ error: 'Choose a valid counter account.' });
+      return;
+    }
+    const username = usernameRaw.trim().toLowerCase();
+    const fixedDef = FIXED_STAFF_MAP.get(username);
+    if (!fixedDef) {
+      res.status(400).json({ error: 'Only admin, counter1–counter6, and info accounts are allowed.' });
+      return;
+    }
+    if (typeof passwordRaw !== 'string' || passwordRaw.length < 4 || passwordRaw.length > 128) {
+      res.status(400).json({ error: 'Password must be at least 4 characters.' });
+      return;
+    }
+
+    const displayName =
+      typeof displayNameRaw === 'string' && displayNameRaw.trim().length > 0
+        ? displayNameRaw.trim().slice(0, 60)
+        : fixedDef.displayName;
+    const { saltHex, hashHex } = hashPasswordScrypt(passwordRaw);
+
+    staffUsers.set(username, {
+      username,
+      displayName,
+      role: fixedDef.role,
+      assignedCounterId: fixedDef.assignedCounterId,
+      saltHex,
+      passwordHashHex: hashHex,
+      createdAt: new Date().toISOString(),
+    });
+
+    // Revoke existing sessions for this counter account when password changes
+    if (username !== session.username) {
+      for (const [tok, sess] of staffSessions.entries()) {
+        if (sess.username === username) {
+          staffSessions.delete(tok);
+        }
+      }
+    }
+
+    res.status(201).json({
+      user: {
+        username,
+        displayName,
+        role: fixedDef.role,
+        assignedCounterId: fixedDef.assignedCounterId,
+      },
+    });
+  });
+
+  app.delete('/api/staff/users/:username', (req, res) => {
+    const session = extractStaffSession(req);
+    if (!session || session.role !== 'admin') {
+      res.status(403).json({ error: 'Admin access required.' });
+      return;
+    }
+    const target = req.params.username.trim().toLowerCase();
+    if (target === session.username || target === 'admin') {
+      res.status(400).json({ error: 'You cannot delete the active admin account.' });
+      return;
+    }
+    staffUsers.delete(target);
+    for (const [tok, sess] of staffSessions.entries()) {
+      if (sess.username === target) {
+        staffSessions.delete(tok);
+      }
+    }
+    res.json({ ok: true });
   });
 
   if (process.env.NODE_ENV !== 'production') {

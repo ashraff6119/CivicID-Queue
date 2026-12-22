@@ -48,3 +48,13 @@
     animation: none;
   }
 }
+
+@media print {
+  header,
+  nav {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}

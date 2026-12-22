@@ -458,6 +458,154 @@ export async function saveTokenNote(tokenId: string, notes: string): Promise<voi
   }
 }
 
+export async function callNextTokenForCounter(params: {
+  counter: Counter;
+  currentToken: Token | null;
+  nextToken: Token | null;
+  agentUid: string;
+}): Promise<void> {
+  const { counter, currentToken, nextToken, agentUid } = params;
+  const counterRef = doc(db, 'counters', counter.id);
+  const stateRef = doc(db, 'queueState', 'daily');
+  const shouldCompleteCurrent =
+    currentToken && !['completed', 'noshow', 'cancelled'].includes(currentToken.status);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const stateSnap = await tx.get(stateRef);
+      const currVersion = stateSnap.exists() ? Number(stateSnap.data().announcementVersion || 0) : 0;
+
+      if (shouldCompleteCurrent && currentToken) {
+        tx.update(doc(db, 'tokens', currentToken.id), {
+          status: 'completed',
+          completedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (nextToken) {
+        const announcementId = generateId('an');
+        tx.update(doc(db, 'tokens', nextToken.id), {
+          status: 'called',
+          counterId: counter.id,
+          counterNumber: counter.number,
+          agentUid,
+          recallCount: nextToken.recallCount || 0,
+          calledAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        tx.update(counterRef, {
+          status: 'open',
+          currentTokenId: nextToken.id,
+          currentTokenNumber: nextToken.tokenNumber,
+          servedToday: shouldCompleteCurrent
+            ? (counter.servedToday || 0) + 1
+            : counter.servedToday || 0,
+          updatedAt: serverTimestamp(),
+        });
+
+        if (stateSnap.exists()) {
+          tx.update(stateRef, {
+            lastCalledTokenId: nextToken.id,
+            lastCalledTokenNumber: nextToken.tokenNumber,
+            lastCalledCounterId: counter.id,
+            lastCalledCounterNumber: counter.number,
+            lastCalledServiceType: counter.type,
+            lastCalledLanguage: nextToken.language,
+            lastCalledTimestamp: serverTimestamp(),
+            announcementVersion: currVersion + 1,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        tx.set(doc(db, 'announcements', announcementId), {
+          id: announcementId,
+          tokenId: nextToken.id,
+          tokenNumber: nextToken.tokenNumber,
+          counterId: counter.id,
+          counterNumber: counter.number,
+          serviceType: counter.type,
+          language: nextToken.language,
+          recall: false,
+          createdAt: serverTimestamp(),
+        });
+      } else if (shouldCompleteCurrent) {
+        tx.update(counterRef, {
+          currentTokenId: null,
+          currentTokenNumber: null,
+          servedToday: (counter.servedToday || 0) + 1,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    if (nextToken) {
+      const cancelRef = doc(db, 'cancelRequests', nextToken.id);
+      const cancelSnap = await getDoc(cancelRef).catch(() => null);
+      if (cancelSnap?.exists()) {
+        await deleteDoc(cancelRef).catch(() => undefined);
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `counters/${counter.id}`);
+  }
+}
+
+export async function skipTokenAtCounter(params: {
+  token: Token;
+  counter: Counter;
+}): Promise<void> {
+  const { token, counter } = params;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'tokens', token.id), {
+      status: 'hold',
+      counterId: null,
+      counterNumber: null,
+      agentUid: null,
+      updatedAt: serverTimestamp(),
+    });
+    if (counter.currentTokenId === token.id) {
+      batch.update(doc(db, 'counters', counter.id), {
+        currentTokenId: null,
+        currentTokenNumber: null,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `tokens/${token.id}`);
+  }
+}
+
+export async function passTokenToQueue(params: {
+  token: Token;
+  counter: Counter;
+}): Promise<void> {
+  const { token, counter } = params;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'tokens', token.id), {
+      status: 'waiting',
+      counterId: null,
+      counterNumber: null,
+      agentUid: null,
+      updatedAt: serverTimestamp(),
+    });
+    if (counter.currentTokenId === token.id) {
+      batch.update(doc(db, 'counters', counter.id), {
+        currentTokenId: null,
+        currentTokenNumber: null,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `tokens/${token.id}`);
+  }
+}
+
 export async function saveDepartmentSettings(settings: Omit<DepartmentSettings, 'updatedAt'>): Promise<void> {
   try {
     await setDoc(doc(db, 'settings', 'department'), {

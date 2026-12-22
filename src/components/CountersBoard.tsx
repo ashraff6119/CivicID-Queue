@@ -1,22 +1,40 @@
-import { useMemo } from 'react';
-import { formatCounterLabel, getTranslations } from '../lib/i18n';
-import type { Counter, LanguageCode, Token } from '../types/queue';
+import { useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { UserCheck } from 'lucide-react';
+import { signInWithGoogle, signInWithMicrosoft } from '../lib/firebase';
+import { getTranslations } from '../lib/i18n';
+import { ADMIN_EMAIL, type AgentProfile, type Counter, type LanguageCode, type Token } from '../types/queue';
+import { CounterControlsGrid } from './CounterControlsGrid';
+import type { StaffSessionState } from './StaffLoginPage';
 
 interface CountersBoardProps {
   lang: LanguageCode;
+  user: User | null;
+  staffSession: StaffSessionState | null;
+  agentProfile: AgentProfile | null;
   counters: Counter[];
   tokens: Token[];
 }
 
-export function CountersBoard({ lang, counters, tokens }: CountersBoardProps) {
+export function CountersBoard({
+  lang,
+  user,
+  staffSession,
+  agentProfile,
+  counters,
+  tokens,
+}: CountersBoardProps) {
   const t = getTranslations(lang);
+  const [highlightAuth, setHighlightAuth] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
 
-  const sortedCounters = useMemo(
-    () => [...counters].sort((a, b) => a.number - b.number),
-    [counters],
+  const isAdmin = Boolean(
+    staffSession?.role === 'admin' ||
+      (user && user.emailVerified && (user.email === ADMIN_EMAIL || agentProfile?.role === 'admin')),
   );
-  const issuingCounters = sortedCounters.filter((c) => c.type === 'issuing');
-  const infoCounter = sortedCounters.find((c) => c.type === 'info');
+  const allowedCounterId = isAdmin
+    ? null
+    : staffSession?.assignedCounterId ?? agentProfile?.assignedCounterId ?? null;
 
   const nextIssuing = useMemo(
     () =>
@@ -49,109 +67,68 @@ export function CountersBoard({ lang, counters, tokens }: CountersBoardProps) {
         <p className="text-sm sm:text-base text-slate-600">{t.countersSubtitle}</p>
       </div>
 
-      {sortedCounters.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
-          <h2 className="text-lg font-semibold text-slate-900">{t.noCountersSetup}</h2>
-          <p className="text-sm text-slate-600">{t.initializePrompt}</p>
-        </div>
-      ) : (
-        <>
-          <section className="space-y-4">
-            <h2 className="text-sm font-semibold text-slate-700">{t.issuingCountersHeading}</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {issuingCounters.map((counter) => (
-                <article
-                  key={counter.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between gap-4"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-lg font-bold text-slate-900">
-                        {formatCounterLabel(counter.number, counter.type, lang)}
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        {counter.agentName ? `${t.agentLabel}: ${counter.agentName}` : t.issuingLabel}
-                      </div>
-                    </div>
-                    <span
-                      className={`text-xs font-semibold ${
-                        counter.status === 'open'
-                          ? 'text-emerald-700'
-                          : counter.status === 'break'
-                            ? 'text-amber-700'
-                            : 'text-slate-500'
-                      }`}
-                    >
-                      {t.counterStatuses[counter.status]}
-                    </span>
-                  </div>
-
-                  <div className="py-3 border-t border-b border-slate-100">
-                    <div className="text-xs text-slate-500">
-                      {counter.currentTokenNumber ? t.servingNow : t.idleReady}
-                    </div>
-                    <div className="font-mono tabular-nums text-3xl font-bold text-slate-900 mt-1">
-                      {counter.currentTokenNumber || '—'}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums">
-                    <span>
-                      {t.servedToday}: <strong className="text-slate-800">{counter.servedToday}</strong>
-                    </span>
-                    {counter.agentLanguages && counter.agentLanguages.length > 0 && (
-                      <span className="uppercase font-medium text-slate-500">
-                        {counter.agentLanguages.join(' · ')}
-                      </span>
-                    )}
-                  </div>
-                </article>
-              ))}
+      {!user && (
+        <section
+          className={`bg-white border rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
+            highlightAuth ? 'border-[#1D4ED8] ring-2 ring-[#1D4ED8]/15' : 'border-slate-200'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[#1D4ED8]/10 text-[#1D4ED8] flex items-center justify-center shrink-0">
+              <UserCheck className="w-4 h-4" />
             </div>
-          </section>
-
-          {infoCounter && (
-            <section className="space-y-4">
-              <h2 className="text-sm font-semibold text-slate-700">{t.infoDeskHeading}</h2>
-              <article className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-                <div className="space-y-1">
-                  <div className="text-xl font-bold text-slate-900">{t.infoDeskLabel}</div>
-                  <div className="text-xs text-slate-500">
-                    <span
-                      className={
-                        infoCounter.status === 'open'
-                          ? 'text-emerald-700 font-semibold'
-                          : infoCounter.status === 'break'
-                            ? 'text-amber-700 font-semibold'
-                            : 'text-slate-500 font-semibold'
-                      }
-                    >
-                      {t.counterStatuses[infoCounter.status]}
-                    </span>
-                    {infoCounter.agentName && (
-                      <>
-                        {' '}
-                        <span aria-hidden="true">·</span> {t.agentLabel}: {infoCounter.agentName}
-                      </>
-                    )}
-                    {' '}
-                    <span aria-hidden="true">·</span> {t.servedToday}:{' '}
-                    <span className="tabular-nums font-semibold text-slate-800">{infoCounter.servedToday}</span>
-                  </div>
-                </div>
-                <div className="sm:text-end">
-                  <div className="text-xs text-slate-500">
-                    {infoCounter.currentTokenNumber ? t.servingNow : t.idleReady}
-                  </div>
-                  <div className="font-mono tabular-nums text-4xl font-bold text-[#1D4ED8] mt-1">
-                    {infoCounter.currentTokenNumber || '—'}
-                  </div>
-                </div>
-              </article>
-            </section>
-          )}
-        </>
+            <div className="space-y-0.5">
+              <h2 className="text-sm font-bold text-slate-900">{t.connectFirebaseTitle}</h2>
+              <p className="text-xs text-slate-600 max-w-xl">{t.connectToControlNotice}</p>
+              {signInError && (
+                <p role="alert" className="text-xs text-red-700 pt-1">{signInError}</p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSignInError(null);
+                void signInWithGoogle().catch(() => setSignInError(t.googleSignInError));
+              }}
+              className="min-h-[40px] px-4 rounded-lg bg-[#1D4ED8] text-white text-xs font-semibold hover:bg-[#1E40AF] whitespace-nowrap"
+            >
+              {t.signInGoogle}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSignInError(null);
+                void signInWithMicrosoft().catch((err) => {
+                  const code = (err as { code?: string })?.code || '';
+                  setSignInError(
+                    code === 'auth/operation-not-allowed'
+                      ? t.microsoftNotEnabled
+                      : t.microsoftSignInError,
+                  );
+                });
+              }}
+              className="min-h-[40px] px-4 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
+            >
+              Microsoft
+            </button>
+          </div>
+        </section>
       )}
+
+      <CounterControlsGrid
+        lang={lang}
+        user={user}
+        counters={counters}
+        tokens={tokens}
+        isAdmin={isAdmin}
+        allowedCounterId={allowedCounterId}
+        onRequireAuth={() => {
+          setHighlightAuth(true);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
 
       {/* Next waiting queues */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">

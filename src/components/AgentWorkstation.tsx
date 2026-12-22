@@ -3,26 +3,35 @@ import type { User } from 'firebase/auth';
 import {
   ArrowLeftRight,
   Check,
+  Copy,
+  ExternalLink,
   LogOut,
-  Pause,
   Play,
   RotateCcw,
   Settings,
+  SkipForward,
+  Trash2,
+  Undo2,
   UserCheck,
   Volume2,
   XCircle,
 } from 'lucide-react';
-import { signInWithGoogle, signInWithMicrosoft, signOutUser } from '../lib/firebase';
+import { QRCodeSVG } from 'qrcode.react';
+import { signInWithGoogle, signInWithMicrosoft } from '../lib/firebase';
+import { CounterControlsGrid } from './CounterControlsGrid';
+import { STAFF_ROLE_OPTIONS, type StaffSessionState } from './StaffLoginPage';
 import { formatCounterLabel, getTranslations, LANGUAGES } from '../lib/i18n';
 import {
+  callNextTokenForCounter,
   callTokenToCounter,
   cancelTokenFromQueue,
   completeOrCloseToken,
-  holdToken,
   initializeDefaultCounters,
+  passTokenToQueue,
   saveAgentProfileAndClaimCounter,
   saveDepartmentSettings,
   saveTokenNote,
+  skipTokenAtCounter,
   startServingToken,
   transferTokenService,
   updateCounterStatus,
@@ -39,10 +48,22 @@ import {
   type Token,
 } from '../types/queue';
 
+interface StaffAccountSummary {
+  username: string;
+  displayName: string;
+  role: 'admin' | 'agent';
+  assignedCounterId: CounterId | null;
+  createdAt: string;
+}
+
+const COUNTER_ROLE_LIST = STAFF_ROLE_OPTIONS.filter((o) => o.username !== 'admin');
+
 interface AgentWorkstationProps {
   lang: LanguageCode;
   user: User | null;
   authReady: boolean;
+  staffSession: StaffSessionState | null;
+  onStaffSignOut: () => void | Promise<void>;
   agentProfile: AgentProfile | null;
   counters: Counter[];
   tokens: Token[];
@@ -54,6 +75,8 @@ export function AgentWorkstation({
   lang,
   user,
   authReady,
+  staffSession,
+  onStaffSignOut,
   agentProfile,
   counters,
   tokens,
@@ -61,11 +84,19 @@ export function AgentWorkstation({
   settings,
 }: AgentWorkstationProps) {
   const t = getTranslations(lang);
-  const isAdmin = Boolean(
+  const isFirebaseAdmin = Boolean(
     user &&
       user.emailVerified &&
       (user.email === ADMIN_EMAIL || agentProfile?.role === 'admin'),
   );
+  const isAdmin = isFirebaseAdmin || staffSession?.role === 'admin';
+  const canManageStaffAccounts = Boolean(staffSession?.role === 'admin' && staffSession.token);
+  const lockedCounterId: CounterId | null = !isAdmin && staffSession?.assignedCounterId
+    ? staffSession.assignedCounterId
+    : null;
+  const effectiveAllowedCounterId: CounterId | null = isAdmin
+    ? null
+    : staffSession?.assignedCounterId ?? agentProfile?.assignedCounterId ?? null;
 
   // Profile form state
   const [showProfileForm, setShowProfileForm] = useState(false);
@@ -79,6 +110,8 @@ export function AgentWorkstation({
   // Queue state
   const [queueTab, setQueueTab] = useState<'waiting' | 'hold' | 'done'>('waiting');
   const [serviceFilter, setServiceFilter] = useState<'all' | 'issuing' | 'info'>('all');
+  const [managedCounterId, setManagedCounterId] = useState<CounterId | null>(null);
+  const [highlightAuth, setHighlightAuth] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [signInError, setSignInError] = useState<string | null>(null);
@@ -93,18 +126,44 @@ export function AgentWorkstation({
   const [avgInfo, setAvgInfo] = useState(settings.avgInfoMinutes);
   const [bilingual, setBilingual] = useState(settings.bilingualAnnouncement);
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  // Staff login accounts management (admin credential sessions only)
+  const [staffAccounts, setStaffAccounts] = useState<StaffAccountSummary[]>([]);
+  const [passwordDrafts, setPasswordDrafts] = useState<Record<string, string>>({});
+  const [staffBusy, setStaffBusy] = useState(false);
+  const [staffError, setStaffError] = useState<string | null>(null);
+  const [staffNotice, setStaffNotice] = useState<string | null>(null);
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const linkedApps = [
+    { key: 'citizen', label: t.citizenAppLink, url: `${origin}/` },
+    { key: 'counters', label: t.navCounters, url: `${origin}/staff/counters` },
+    { key: 'display', label: t.navDisplay, url: `${origin}/staff/display` },
+  ];
+
+  async function handleCopyUrl(key: string, url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedPath(key);
+      window.setTimeout(() => setCopiedPath(null), 2000);
+    } catch {
+      // ignore if clipboard blocked
+    }
+  }
 
   useEffect(() => {
     if (agentProfile) {
       setDisplayName(agentProfile.displayName);
       setEmployeeId(agentProfile.employeeId);
-      setSelectedCounterId(agentProfile.assignedCounterId || 'counter-1');
+      setSelectedCounterId(lockedCounterId || agentProfile.assignedCounterId || 'counter-1');
       setSpokenLangs(agentProfile.languages.length > 0 ? agentProfile.languages : ['en']);
     } else if (user) {
-      setDisplayName(user.displayName || '');
+      setDisplayName(user.displayName || staffSession?.displayName || '');
+      if (lockedCounterId) setSelectedCounterId(lockedCounterId);
       setShowProfileForm(true);
     }
-  }, [agentProfile, user]);
+  }, [agentProfile, user, lockedCounterId, staffSession?.displayName]);
 
   useEffect(() => {
     setDeptName(settings.departmentName);
@@ -114,10 +173,108 @@ export function AgentWorkstation({
     setBilingual(settings.bilingualAnnouncement);
   }, [settings]);
 
+  useEffect(() => {
+    if (!canManageStaffAccounts || !staffSession?.token) {
+      setStaffAccounts([]);
+      return;
+    }
+    let active = true;
+    fetch('/api/staff/users', {
+      headers: { Authorization: `Bearer ${staffSession.token}` },
+    })
+      .then((r) => (r.ok ? r.json() : { users: [] }))
+      .then((data: { users?: StaffAccountSummary[] }) => {
+        if (active && Array.isArray(data.users)) {
+          setStaffAccounts(data.users);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManageStaffAccounts, staffSession?.token]);
+
+  async function handleSetCounterPassword(username: string, displayNameValue: string) {
+    if (!staffSession?.token) return;
+    const pwd = passwordDrafts[username] || '';
+    if (pwd.length < 4) {
+      setStaffError('Password must be at least 4 characters.');
+      return;
+    }
+    setStaffBusy(true);
+    setStaffError(null);
+    setStaffNotice(null);
+    try {
+      const resp = await fetch('/api/staff/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${staffSession.token}`,
+        },
+        body: JSON.stringify({
+          username,
+          displayName: displayNameValue,
+          password: pwd,
+        }),
+      });
+      const data = (await resp.json()) as {
+        error?: string;
+        user?: {
+          username: string;
+          displayName: string;
+          role: 'admin' | 'agent';
+          assignedCounterId: CounterId | null;
+        };
+      };
+      if (!resp.ok || !data.user) {
+        setStaffError(data.error || t.errorGeneric);
+        return;
+      }
+      setStaffAccounts((prev) => [
+        ...prev.filter((u) => u.username !== data.user!.username),
+        { ...data.user!, createdAt: new Date().toISOString() },
+      ]);
+      setPasswordDrafts((prev) => ({ ...prev, [username]: '' }));
+      setStaffNotice(`${data.user.username} · ${t.passwordUpdatedNotice}`);
+    } catch {
+      setStaffError(t.errorGeneric);
+    } finally {
+      setStaffBusy(false);
+    }
+  }
+
+  async function handleDeleteStaffUser(username: string) {
+    if (!staffSession?.token) return;
+    setStaffBusy(true);
+    setStaffError(null);
+    setStaffNotice(null);
+    try {
+      const resp = await fetch(`/api/staff/users/${encodeURIComponent(username)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${staffSession.token}` },
+      });
+      const data = (await resp.json()) as { error?: string };
+      if (!resp.ok) {
+        setStaffError(data.error || t.errorGeneric);
+        return;
+      }
+      setStaffAccounts((prev) => prev.filter((u) => u.username !== username));
+    } catch {
+      setStaffError(t.errorGeneric);
+    } finally {
+      setStaffBusy(false);
+    }
+  }
+
   const myCounter = useMemo(() => {
-    if (!agentProfile?.assignedCounterId) return null;
-    return counters.find((c) => c.id === agentProfile.assignedCounterId) || null;
-  }, [agentProfile, counters]);
+    const targetId = isAdmin
+      ? managedCounterId || agentProfile?.assignedCounterId || counters[0]?.id
+      : effectiveAllowedCounterId;
+    if (!targetId) return null;
+    return counters.find((c) => c.id === targetId) || null;
+  }, [isAdmin, managedCounterId, effectiveAllowedCounterId, agentProfile, counters]);
 
   const currentTicket = useMemo(() => {
     if (!myCounter?.currentTokenId) return null;
@@ -199,10 +356,10 @@ export function AgentWorkstation({
         displayName,
         employeeId,
         languages: spokenLangs,
-        assignedCounterId: selectedCounterId,
+        assignedCounterId: lockedCounterId || selectedCounterId,
         existingProfile: agentProfile,
         counters,
-        isAdminUser: isAdmin,
+        isAdminUser: isFirebaseAdmin,
       });
       setProfileNotice(t.profileSaved);
       setShowProfileForm(false);
@@ -254,28 +411,191 @@ export function AgentWorkstation({
     );
   }
 
+  const staffAccountsCard = canManageStaffAccounts ? (
+    <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+      <div className="space-y-1">
+        <h2 className="text-lg font-bold text-slate-900">{t.staffAccountsHeading}</h2>
+        <p className="text-xs text-slate-600">{t.staffAccountsSubtitle}</p>
+      </div>
+
+      {staffError && (
+        <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2">
+          {staffError}
+        </p>
+      )}
+      {staffNotice && (
+        <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2">
+          {staffNotice}
+        </p>
+      )}
+
+      <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+        {COUNTER_ROLE_LIST.map((roleOpt) => {
+          const existing = staffAccounts.find((a) => a.username === roleOpt.username);
+          const counterDef = DEFAULT_COUNTERS.find((c) => c.id === roleOpt.assignedCounterId);
+          const counterTitle = counterDef
+            ? formatCounterLabel(counterDef.number, counterDef.type, lang)
+            : roleOpt.label;
+          const draft = passwordDrafts[roleOpt.username] || '';
+
+          return (
+            <div
+              key={roleOpt.username}
+              className="px-4 py-3 bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                <span className="font-mono text-sm font-bold text-slate-900 w-20 shrink-0">
+                  {roleOpt.username}
+                </span>
+                <span className="text-xs font-medium text-slate-700">{counterTitle}</span>
+                <span
+                  className={`text-[11px] font-semibold ${
+                    existing ? 'text-emerald-700' : 'text-slate-400'
+                  }`}
+                >
+                  {existing ? t.accountActive : t.passwordNotSet}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  type="password"
+                  minLength={4}
+                  maxLength={128}
+                  aria-label={`${roleOpt.username} password`}
+                  value={draft}
+                  onChange={(e) =>
+                    setPasswordDrafts((prev) => ({
+                      ...prev,
+                      [roleOpt.username]: e.target.value,
+                    }))
+                  }
+                  placeholder={t.staffPasswordLabel}
+                  className="w-36 sm:w-40 min-h-[36px] px-3 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
+                />
+                <button
+                  type="button"
+                  disabled={staffBusy || draft.length < 4}
+                  onClick={() => void handleSetCounterPassword(roleOpt.username, counterTitle)}
+                  className="min-h-[36px] px-3 rounded-lg bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {t.setPasswordBtn}
+                </button>
+                {existing && (
+                  <button
+                    type="button"
+                    disabled={staffBusy}
+                    aria-label={`${t.removeLabel} ${roleOpt.username}`}
+                    onClick={() => void handleDeleteStaffUser(roleOpt.username)}
+                    className="min-h-[36px] min-w-[36px] px-2 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-red-700 hover:border-red-200 flex items-center justify-center shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  ) : null;
+
+  const linkedAppsBlock = (
+    <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+      <div className="md:col-span-9 space-y-2.5">
+        <div className="text-xs font-semibold text-slate-500">{t.shareLinksHeading}</div>
+        <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+          {linkedApps.map((app) => (
+            <div key={app.key} className="px-4 py-2.5 bg-[#F8FAFC] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900">{app.label}</div>
+                <div className="text-xs font-mono text-slate-500 truncate">{app.url}</div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyUrl(app.key, app.url)}
+                  className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {copiedPath === app.key ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedPath === app.key ? t.linkCopied : t.copyLink}</span>
+                </button>
+                <a
+                  href={app.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Open ${app.label}`}
+                  className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-slate-900 flex items-center justify-center"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="md:col-span-3 flex flex-col items-center gap-2">
+        <div className="bg-white p-2.5 rounded-xl border border-slate-200">
+          <QRCodeSVG value={`${origin}/`} size={96} level="M" />
+        </div>
+        <span className="text-[11px] text-slate-500 text-center">{t.citizenAppLink} QR</span>
+      </div>
+    </div>
+  );
+
   if (!user) {
     return (
-      <div className="max-w-xl mx-auto px-4 sm:px-6 py-12 lg:py-20">
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 space-y-4 text-center">
-          <div className="w-12 h-12 rounded-xl bg-[#1D4ED8]/10 text-[#1D4ED8] mx-auto flex items-center justify-center">
-            <UserCheck className="w-6 h-6" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-6">
+        {/* Staff Header */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span>{staffSession?.displayName || staffSession?.username || 'Staff'}</span>
+              <span aria-hidden="true">·</span>
+              <span className="uppercase font-medium text-slate-700">
+                {isAdmin ? t.staffRoleAdmin : t.staffRoleAgent}
+              </span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{t.navAgent}</h1>
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">{t.agentSignInTitle}</h1>
-          <p className="text-sm text-slate-600 leading-relaxed">{t.agentSignInBody}</p>
+          <button
+            type="button"
+            onClick={() => void onStaffSignOut()}
+            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>{t.signOut}</span>
+          </button>
+        </div>
+
+        {/* Connect Google / Microsoft to sync Firestore queue mutations */}
+        <section
+          className={`bg-white border rounded-2xl p-6 space-y-4 transition-colors ${
+            highlightAuth ? 'border-[#1D4ED8] ring-2 ring-[#1D4ED8]/15' : 'border-slate-200'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#1D4ED8]/10 text-[#1D4ED8] flex items-center justify-center shrink-0">
+              <UserCheck className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-base font-bold text-slate-900">{t.connectFirebaseTitle}</h2>
+              <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">{t.connectFirebaseBody}</p>
+            </div>
+          </div>
           {signInError && (
-            <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 text-start">
+            <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
               {signInError}
             </p>
           )}
-          <div className="space-y-2.5 pt-1">
+          <div className="flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={() => {
                 setSignInError(null);
                 void signInWithGoogle().catch(() => setSignInError(t.googleSignInError));
               }}
-              className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] transition-colors"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#1D4ED8] text-white text-sm font-semibold hover:bg-[#1E40AF] transition-colors whitespace-nowrap"
             >
               {t.signInGoogle}
             </button>
@@ -292,7 +612,7 @@ export function AgentWorkstation({
                   );
                 });
               }}
-              className="w-full min-h-[48px] px-6 py-3 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 transition-colors flex items-center justify-center gap-2.5"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-semibold hover:bg-slate-50 transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 21 21" aria-hidden="true">
                 <rect x="1" y="1" width="9" height="9" fill="#F25022" />
@@ -303,7 +623,28 @@ export function AgentWorkstation({
               <span>{t.continueWithMicrosoft}</span>
             </button>
           </div>
-        </div>
+        </section>
+
+        {/* Counter Queue Controls — Admin controls all 7, counter roles control only their assigned counter */}
+        <CounterControlsGrid
+          lang={lang}
+          user={user}
+          counters={counters}
+          tokens={tokens}
+          isAdmin={isAdmin}
+          allowedCounterId={effectiveAllowedCounterId}
+          onRequireAuth={() => {
+            setHighlightAuth(true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+
+        {staffAccountsCard}
+
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+          <h2 className="text-lg font-bold text-slate-900">{t.adminSetupHeading}</h2>
+          {linkedAppsBlock}
+        </section>
       </div>
     );
   }
@@ -382,7 +723,7 @@ export function AgentWorkstation({
 
           <button
             type="button"
-            onClick={() => void signOutUser()}
+            onClick={() => void onStaffSignOut()}
             className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -440,9 +781,10 @@ export function AgentWorkstation({
                 {t.selectCounterLabel}
               </label>
               <select
-                value={selectedCounterId}
+                value={lockedCounterId || selectedCounterId}
+                disabled={Boolean(lockedCounterId)}
                 onChange={(e) => setSelectedCounterId(e.target.value as CounterId)}
-                className="w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
+                className="w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 bg-white text-sm disabled:bg-slate-50 disabled:text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/30 focus:border-[#1D4ED8]"
               >
                 {DEFAULT_COUNTERS.map((dc) => (
                   <option key={dc.id} value={dc.id}>
@@ -498,7 +840,7 @@ export function AgentWorkstation({
       )}
 
       {/* Admin Setup Panel */}
-      {(showAdminPanel || (counters.length === 0 && user.emailVerified)) && (
+      {isAdmin && (showAdminPanel || (counters.length === 0 && user.emailVerified)) && (
         <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <h2 className="text-lg font-bold text-slate-900">{t.adminSetupHeading}</h2>
@@ -512,7 +854,11 @@ export function AgentWorkstation({
             </button>
           </div>
 
-          {isAdmin && (
+          <div className="pt-4 border-t border-slate-100">
+            {linkedAppsBlock}
+          </div>
+
+          {isFirebaseAdmin && (
             <form onSubmit={handleSaveSettings} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-3 border-t border-slate-100">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">{t.deptNameLabel}</label>
@@ -574,6 +920,20 @@ export function AgentWorkstation({
           )}
         </div>
       )}
+
+      {staffAccountsCard}
+
+      {/* Direct queue controls — Admin controls all 7, counter roles control only their assigned counter */}
+      <CounterControlsGrid
+        lang={lang}
+        user={user}
+        counters={counters}
+        tokens={tokens}
+        isAdmin={isAdmin}
+        allowedCounterId={effectiveAllowedCounterId}
+        selectedCounterId={myCounter?.id || null}
+        onSelectCounter={isAdmin ? (id) => setManagedCounterId(id) : undefined}
+      />
 
       {/* Main Agent Split */}
       {myCounter && (
@@ -651,8 +1011,79 @@ export function AgentWorkstation({
                   )}
                 </div>
 
-                {/* Primary Controls */}
-                <div className="grid grid-cols-2 gap-2.5">
+                {/* Primary Controls: Next Token, Recall, Skip, Pass, Cancel, Serve/Complete */}
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() =>
+                    void runAction(() =>
+                      callNextTokenForCounter({
+                        counter: myCounter,
+                        currentToken: currentTicket,
+                        nextToken: nextForMyCounter,
+                        agentUid: user.uid,
+                      }),
+                    )
+                  }
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#1D4ED8] text-white text-xs font-semibold hover:bg-[#1E40AF] disabled:opacity-40 transition-colors flex items-center justify-center gap-2"
+                >
+                  <Volume2 className="w-4 h-4" />
+                  <span>
+                    {nextForMyCounter
+                      ? `${t.nextTokenBtn} (${nextForMyCounter.tokenNumber})`
+                      : `${t.completeBtn} (${currentTicket.tokenNumber})`}
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      void runAction(() =>
+                        skipTokenAtCounter({ token: currentTicket, counter: myCounter }),
+                      )
+                    }
+                    className="min-h-[44px] px-2.5 py-2 rounded-lg border border-amber-200 bg-amber-50/40 text-xs font-semibold text-amber-800 hover:bg-amber-50 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <SkipForward className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.skipBtn}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      void runAction(() =>
+                        passTokenToQueue({ token: currentTicket, counter: myCounter }),
+                      )
+                    }
+                    className="min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.passBtn}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      void runAction(() =>
+                        completeOrCloseToken({
+                          tokenId: currentTicket.id,
+                          counter: myCounter,
+                          outcome: 'cancelled',
+                        }),
+                      )
+                    }
+                    className="min-h-[44px] px-2.5 py-2 rounded-lg border border-red-200 bg-red-50/40 text-xs font-semibold text-red-700 hover:bg-red-50 flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    <XCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.cancelBtnShort}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={actionBusy}
@@ -666,7 +1097,7 @@ export function AgentWorkstation({
                         }),
                       )
                     }
-                    className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 flex items-center justify-center gap-1.5"
+                    className="min-h-[42px] px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-50 flex items-center justify-center gap-1.5"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>{t.recallBtn}</span>
@@ -677,7 +1108,7 @@ export function AgentWorkstation({
                       type="button"
                       disabled={actionBusy}
                       onClick={() => void runAction(() => startServingToken(currentTicket.id))}
-                      className="min-h-[44px] px-3 py-2 rounded-lg bg-[#1D4ED8] text-white text-xs font-semibold hover:bg-[#1E40AF] flex items-center justify-center gap-1.5"
+                      className="min-h-[42px] px-3 py-2 rounded-lg border border-[#1D4ED8]/30 bg-[#1D4ED8]/5 text-[#1D4ED8] text-xs font-semibold hover:bg-[#1D4ED8]/10 flex items-center justify-center gap-1.5"
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>{t.startServingBtn}</span>
@@ -695,40 +1126,12 @@ export function AgentWorkstation({
                           }),
                         )
                       }
-                      className="min-h-[44px] px-3 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 flex items-center justify-center gap-1.5"
+                      className="min-h-[42px] px-3 py-2 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 flex items-center justify-center gap-1.5"
                     >
                       <Check className="w-3.5 h-3.5" />
                       <span>{t.completeBtn}</span>
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() => void runAction(() => holdToken(currentTicket.id, myCounter))}
-                    className="min-h-[44px] px-3 py-2 rounded-lg border border-amber-200 text-xs font-semibold text-amber-800 hover:bg-amber-50 flex items-center justify-center gap-1.5"
-                  >
-                    <Pause className="w-3.5 h-3.5" />
-                    <span>{t.holdBtn}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() =>
-                      void runAction(() =>
-                        completeOrCloseToken({
-                          tokenId: currentTicket.id,
-                          counter: myCounter,
-                          outcome: 'noshow',
-                        }),
-                      )
-                    }
-                    className="min-h-[44px] px-3 py-2 rounded-lg border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-50 flex items-center justify-center gap-1.5"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    <span>{t.noShowBtn}</span>
-                  </button>
                 </div>
 
                 {/* Complete & Transfer Row */}

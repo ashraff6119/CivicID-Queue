@@ -97,6 +97,14 @@ export interface Translations {
   authEnterCodeLabel: string;
   authVerifyBtn: string;
   authMemoryNote: string;
+  saveToDevice: string;
+  savedToDevice: string;
+  passDownloaded: string;
+  savedTokensHeading: string;
+  openSavedToken: string;
+  printToken: string;
+  oneTimeNotice: string;
+  deviceWalkInLabel: string;
   // Reasons
   reasons: Record<ServiceReason, { title: string; subtitle: string; group: 'issuing' | 'info' }>;
   // Statuses
@@ -184,6 +192,53 @@ export interface Translations {
   optional: string;
   recallCountLabel: string;
   errorGeneric: string;
+  staffPortalLink: string;
+  citizenAppLink: string;
+  shareLinksHeading: string;
+  copyLink: string;
+  linkCopied: string;
+  // Staff login & accounts
+  staffSetupTitle: string;
+  staffSetupSubtitle: string;
+  staffLoginTitle: string;
+  staffLoginSubtitle: string;
+  staffUsernameLabel: string;
+  staffPasswordLabel: string;
+  staffCreateAdminBtn: string;
+  staffSignInBtn: string;
+  staffOrSso: string;
+  staffAccountsHeading: string;
+  staffAccountsSubtitle: string;
+  addStaffUserBtn: string;
+  staffRoleLabel: string;
+  staffRoleAdmin: string;
+  staffRoleAgent: string;
+  connectFirebaseTitle: string;
+  connectFirebaseBody: string;
+  removeLabel: string;
+  // Per-counter queue controls
+  nextTokenBtn: string;
+  skipBtn: string;
+  passBtn: string;
+  cancelTokenBtn: string;
+  cancelBtnShort: string;
+  allCountersControlsHeading: string;
+  allCountersControlsSubtitle: string;
+  nextWaitingLabel: string;
+  connectToControlNotice: string;
+  initCountersFirst: string;
+  manageCounterBtn: string;
+  passToQueueNotice: string;
+  skippedToHoldNotice: string;
+  cancelledNotice: string;
+  viewOnlyLabel: string;
+  adminAllCountersHint: string;
+  setPasswordBtn: string;
+  passwordNotSet: string;
+  accountActive: string;
+  adminOptionLabel: string;
+  assignedToCounterLabel: string;
+  passwordUpdatedNotice: string;
 }
 
 const EN: Translations = {
@@ -191,10 +246,10 @@ const EN: Translations = {
   deptSubtitle: 'Identity Card Department',
   navCitizen: 'Get Token',
   navCounters: 'Counters',
-  navAgent: 'Agent Desk',
+  navAgent: 'Counter Management',
   navDisplay: 'Lobby Screen',
   heroTitle: 'Identity card services, without the lobby wait.',
-  heroBody: 'Verify with a one-time code, pick your service, and track your live token position across 6 issuing counters and the information desk.',
+  heroBody: 'No sign-in needed. Pick your service to generate a one-time token with a QR code, save it to your device, and track your counter live.',
   issuingLabel: 'ID Issuing',
   infoLabel: 'Information',
   openCounters: 'Open Counters',
@@ -262,6 +317,14 @@ const EN: Translations = {
   authEnterCodeLabel: '6-digit Authenticator code',
   authVerifyBtn: 'Verify Authenticator code',
   authMemoryNote: 'Works with both Google Authenticator and Microsoft Authenticator.',
+  saveToDevice: 'Save pass to device',
+  savedToDevice: 'Saved on this device',
+  passDownloaded: 'QR pass saved as PNG',
+  savedTokensHeading: 'Saved on this device',
+  openSavedToken: 'View',
+  printToken: 'Print',
+  oneTimeNotice: 'No sign-in required. Your one-time QR token is automatically saved to this device.',
+  deviceWalkInLabel: 'One-time · Device',
   reasons: {
     new_id: { title: 'New ID Card', subtitle: 'First-time application & biometric capture', group: 'issuing' },
     renewal: { title: 'ID Card Renewal', subtitle: 'Renew an expiring or expired ID card', group: 'issuing' },
@@ -362,6 +425,51 @@ const EN: Translations = {
   optional: 'optional',
   recallCountLabel: 'Recalls',
   errorGeneric: 'Something went wrong. Please try again.',
+  staffPortalLink: 'Staff Portal',
+  citizenAppLink: 'Citizen App',
+  shareLinksHeading: 'Linked Web App URLs',
+  copyLink: 'Copy link',
+  linkCopied: 'Copied',
+  staffSetupTitle: 'Initial Admin Setup',
+  staffSetupSubtitle: 'No staff admin is configured yet. Create your administrator username and password to lock and open the Staff Portal.',
+  staffLoginTitle: 'Staff Portal Sign In',
+  staffLoginSubtitle: 'Authorized department staff only. Sign in to access Counters, Lobby Screen, and Counter Management.',
+  staffUsernameLabel: 'Username',
+  staffPasswordLabel: 'Password',
+  staffCreateAdminBtn: 'Create admin & enter portal',
+  staffSignInBtn: 'Sign in to Staff Portal',
+  staffOrSso: 'or continue with staff SSO',
+  staffAccountsHeading: 'Staff Login Accounts',
+  staffAccountsSubtitle: 'Create or remove username logins for department agents and administrators.',
+  addStaffUserBtn: 'Add staff account',
+  staffRoleLabel: 'Role',
+  staffRoleAdmin: 'Admin',
+  staffRoleAgent: 'Agent',
+  connectFirebaseTitle: 'Connect staff account to sync live queue controls',
+  connectFirebaseBody: 'You are signed in to the Staff Portal. To claim a counter and update tickets in the shared database, link your verified Google or Microsoft staff account.',
+  removeLabel: 'Remove',
+  nextTokenBtn: 'Next Token',
+  skipBtn: 'Skip',
+  passBtn: 'Pass',
+  cancelTokenBtn: 'Cancel Token',
+  cancelBtnShort: 'Cancel',
+  allCountersControlsHeading: 'Counter Queue Controls',
+  allCountersControlsSubtitle: 'Operate any counter directly — call the next token, skip to hold, pass back to queue, or cancel.',
+  nextWaitingLabel: 'Next waiting',
+  connectToControlNotice: 'Connect your verified Google or Microsoft staff account above to save queue changes.',
+  initCountersFirst: 'Counters are not initialized yet. Click Initialize 7 Counters to activate all queue controls.',
+  manageCounterBtn: 'Manage',
+  passToQueueNotice: 'passed back to waiting queue',
+  skippedToHoldNotice: 'skipped to hold',
+  cancelledNotice: 'cancelled',
+  viewOnlyLabel: 'View only',
+  adminAllCountersHint: 'Admin access — full control over all counters',
+  setPasswordBtn: 'Set password',
+  passwordNotSet: 'Password not set',
+  accountActive: 'Active',
+  adminOptionLabel: 'admin (All counters)',
+  assignedToCounterLabel: 'Assigned counter',
+  passwordUpdatedNotice: 'Password updated',
 };
 
 const AR: Translations = {
@@ -369,10 +477,10 @@ const AR: Translations = {
   deptSubtitle: 'إدارة بطاقة الهوية',
   navCitizen: 'حجز تذكرة',
   navCounters: 'النوافذ',
-  navAgent: 'مكتب الموظف',
+  navAgent: 'إدارة النوافذ',
   navDisplay: 'شاشة العرض',
   heroTitle: 'خدمات بطاقة الهوية دون انتظار في الصالة.',
-  heroBody: 'تحقق برمز لمرة واحدة، اختر خدمتك، وتابع رقمك مباشرة عبر 6 نوافذ إصدار ومكتب الاستعلامات.',
+  heroBody: 'دون الحاجة لتسجيل الدخول. اختر خدمتك لإصدار تذكرة لمرة واحدة مع رمز QR، احفظها على جهازك، وتابع نافذتك مباشرة.',
   issuingLabel: 'إصدار الهوية',
   infoLabel: 'الاستعلامات',
   openCounters: 'النوافذ المفتوحة',
@@ -440,6 +548,14 @@ const AR: Translations = {
   authEnterCodeLabel: 'رمز تطبيق المصادقة (6 أرقام)',
   authVerifyBtn: 'تحقق من رمز المصادقة',
   authMemoryNote: 'يعمل مع Google Authenticator و Microsoft Authenticator.',
+  saveToDevice: 'حفظ التذكرة على الجهاز',
+  savedToDevice: 'محفوظة على هذا الجهاز',
+  passDownloaded: 'تم حفظ بطاقة QR كصورة PNG',
+  savedTokensHeading: 'التذاكر المحفوظة على هذا الجهاز',
+  openSavedToken: 'عرض',
+  printToken: 'طباعة',
+  oneTimeNotice: 'لا حاجة لتسجيل الدخول. يتم حفظ تذكرة QR تلقائياً على جهازك.',
+  deviceWalkInLabel: 'مرة واحدة · الجهاز',
   reasons: {
     new_id: { title: 'بطاقة هوية جديدة', subtitle: 'إصدار لأول مرة وأخذ البصمات', group: 'issuing' },
     renewal: { title: 'تجديد البطاقة', subtitle: 'تجديد بطاقة قاربت على الانتهاء أو منتهية', group: 'issuing' },
@@ -540,6 +656,51 @@ const AR: Translations = {
   optional: 'اختياري',
   recallCountLabel: 'مرات النداء',
   errorGeneric: 'حدث خطأ ما. يرجى المحاولة مرة أخرى.',
+  staffPortalLink: 'بوابة الموظفين',
+  citizenAppLink: 'تطبيق المراجعين',
+  shareLinksHeading: 'روابط التطبيقات المرتبطة',
+  copyLink: 'نسخ الرابط',
+  linkCopied: 'تم النسخ',
+  staffSetupTitle: 'إعداد حساب المدير الأول',
+  staffSetupSubtitle: 'لم يتم إعداد حساب مدير بعد. أنشئ اسم المستخدم وكلمة المرور لفتح بوابة الموظفين وتأمينها.',
+  staffLoginTitle: 'تسجيل دخول الموظفين',
+  staffLoginSubtitle: 'للموظفين المصرح لهم فقط. سجل الدخول للوصول إلى النوافذ وشاشة العرض وإدارة النوافذ.',
+  staffUsernameLabel: 'اسم المستخدم',
+  staffPasswordLabel: 'كلمة المرور',
+  staffCreateAdminBtn: 'إنشاء المدير والدخول',
+  staffSignInBtn: 'الدخول إلى بوابة الموظفين',
+  staffOrSso: 'أو المتابعة بحساب الموظف',
+  staffAccountsHeading: 'حسابات دخول الموظفين',
+  staffAccountsSubtitle: 'إنشاء أو إزالة حسابات الدخول للموظفين والمديرين.',
+  addStaffUserBtn: 'إضافة حساب موظف',
+  staffRoleLabel: 'الصلاحية',
+  staffRoleAdmin: 'مدير',
+  staffRoleAgent: 'موظف',
+  connectFirebaseTitle: 'اربط حساب Google أو Microsoft لمزامنة عمليات الانتظار',
+  connectFirebaseBody: 'أنت مسجل الدخول في بوابة الموظفين. لتحديد نافذة وإدارة التذاكر مباشرة في قاعدة البيانات، اربط حسابك الموثق.',
+  removeLabel: 'إزالة',
+  nextTokenBtn: 'التذكرة التالية',
+  skipBtn: 'تخطي',
+  passBtn: 'تمرير',
+  cancelTokenBtn: 'إلغاء التذكرة',
+  cancelBtnShort: 'إلغاء',
+  allCountersControlsHeading: 'أدوات التحكم بالنوافذ',
+  allCountersControlsSubtitle: 'تحكم بكل نافذة مباشرة: نداء التالي، تخطي للتعليق، تمرير لقائمة الانتظار، أو إلغاء.',
+  nextWaitingLabel: 'التالي بالانتظار',
+  connectToControlNotice: 'اربط حساب Google أو Microsoft الموثق أعلاه لحفظ التغييرات المباشرة.',
+  initCountersFirst: 'لم تتم تهيئة النوافذ بعد. اضغط تهيئة النوافذ السبع لتفعيل التحكم.',
+  manageCounterBtn: 'إدارة',
+  passToQueueNotice: 'أُعيدت إلى قائمة الانتظار',
+  skippedToHoldNotice: 'تم تخطيها للتعليق',
+  cancelledNotice: 'تم إلغاؤها',
+  viewOnlyLabel: 'للعرض فقط',
+  adminAllCountersHint: 'صلاحية المدير — تحكم كامل بجميع النوافذ',
+  setPasswordBtn: 'تعيين كلمة المرور',
+  passwordNotSet: 'غير مُعد',
+  accountActive: 'مفعّل',
+  adminOptionLabel: 'admin (جميع النوافذ)',
+  assignedToCounterLabel: 'النافذة المخصصة',
+  passwordUpdatedNotice: 'تم تحديث كلمة المرور',
 };
 
 const ES: Translations = {
@@ -567,10 +728,63 @@ const ES: Translations = {
   deptSubtitle: 'Departamento de Cédula e Identidad',
   navCitizen: 'Pedir turno',
   navCounters: 'Ventanillas',
-  navAgent: 'Agente',
+  navAgent: 'Gestión',
   navDisplay: 'Pantalla',
   heroTitle: 'Trámites de identidad sin esperas en sala.',
-  heroBody: 'Verifícate con un código único, elige tu trámite y sigue tu turno en vivo en 6 ventanillas de emisión y el mostrador de información.',
+  heroBody: 'Sin iniciar sesión. Elige tu trámite para generar un turno único con código QR, guárdalo en tu dispositivo y síguelo en vivo.',
+  saveToDevice: 'Guardar en el dispositivo',
+  savedToDevice: 'Guardado en este dispositivo',
+  passDownloaded: 'Pase QR guardado como PNG',
+  savedTokensHeading: 'Guardados en este dispositivo',
+  openSavedToken: 'Ver',
+  printToken: 'Imprimir',
+  oneTimeNotice: 'No requiere inicio de sesión. Tu turno único con QR se guarda automáticamente en este dispositivo.',
+  deviceWalkInLabel: 'Único · Dispositivo',
+  staffPortalLink: 'Portal de Personal',
+  citizenAppLink: 'App Ciudadana',
+  shareLinksHeading: 'Enlaces de las apps',
+  copyLink: 'Copiar enlace',
+  linkCopied: 'Copiado',
+  staffSetupTitle: 'Configuración inicial de administrador',
+  staffSetupSubtitle: 'Aún no hay un administrador configurado. Crea tu usuario y contraseña para abrir el portal de personal.',
+  staffLoginTitle: 'Acceso del Personal',
+  staffLoginSubtitle: 'Solo personal autorizado. Inicia sesión para ver Ventanillas, Pantalla y Gestión.',
+  staffUsernameLabel: 'Usuario',
+  staffPasswordLabel: 'Contraseña',
+  staffCreateAdminBtn: 'Crear administrador y entrar',
+  staffSignInBtn: 'Entrar al Portal',
+  staffOrSso: 'o continúa con SSO',
+  staffAccountsHeading: 'Cuentas de Personal',
+  staffAccountsSubtitle: 'Crea o elimina usuarios para agentes y administradores.',
+  addStaffUserBtn: 'Agregar cuenta',
+  staffRoleLabel: 'Rol',
+  staffRoleAdmin: 'Admin',
+  staffRoleAgent: 'Agente',
+  connectFirebaseTitle: 'Conecta tu cuenta para sincronizar los controles en vivo',
+  connectFirebaseBody: 'Ya iniciaste sesión en el portal. Vincula tu cuenta verificada de Google o Microsoft para reclamar ventanillas y actualizar turnos.',
+  removeLabel: 'Eliminar',
+  nextTokenBtn: 'Siguiente',
+  skipBtn: 'Saltar',
+  passBtn: 'Pasar',
+  cancelTokenBtn: 'Cancelar turno',
+  cancelBtnShort: 'Cancelar',
+  allCountersControlsHeading: 'Controles de Fila por Ventanilla',
+  allCountersControlsSubtitle: 'Gestiona cada ventanilla: llamar siguiente, saltar a pausa, pasar a la fila o cancelar.',
+  nextWaitingLabel: 'Siguiente en espera',
+  connectToControlNotice: 'Conecta tu cuenta verificada de Google o Microsoft arriba para guardar los cambios.',
+  initCountersFirst: 'Inicializa las 7 ventanillas para activar los controles.',
+  manageCounterBtn: 'Gestionar',
+  passToQueueNotice: 'devuelto a la fila',
+  skippedToHoldNotice: 'saltado a pausa',
+  cancelledNotice: 'cancelado',
+  viewOnlyLabel: 'Solo lectura',
+  adminAllCountersHint: 'Acceso admin — control total de todas las ventanillas',
+  setPasswordBtn: 'Guardar clave',
+  passwordNotSet: 'Sin clave',
+  accountActive: 'Activo',
+  adminOptionLabel: 'admin (Todas las ventanillas)',
+  assignedToCounterLabel: 'Ventanilla asignada',
+  passwordUpdatedNotice: 'Clave actualizada',
   issuingLabel: 'Emisión ID',
   infoLabel: 'Información',
   openCounters: 'Abiertas',
@@ -684,10 +898,63 @@ const FR: Translations = {
   deptSubtitle: 'Service des Cartes d’Identité',
   navCitizen: 'Prendre un ticket',
   navCounters: 'Guichets',
-  navAgent: 'Agent',
+  navAgent: 'Gestion',
   navDisplay: 'Écran',
   heroTitle: 'Votre carte d’identité, sans attendre dans le hall.',
-  heroBody: 'Validez par code unique, choisissez votre service et suivez votre numéro en direct sur 6 guichets de délivrance et le bureau d’information.',
+  heroBody: 'Sans connexion. Choisissez votre service pour obtenir un ticket unique avec QR code, enregistrez-le et suivez votre guichet en direct.',
+  saveToDevice: 'Enregistrer sur l’appareil',
+  savedToDevice: 'Enregistré sur cet appareil',
+  passDownloaded: 'Ticket QR enregistré en PNG',
+  savedTokensHeading: 'Enregistrés sur cet appareil',
+  openSavedToken: 'Voir',
+  printToken: 'Imprimer',
+  oneTimeNotice: 'Aucune connexion requise. Votre ticket QR unique est enregistré automatiquement sur cet appareil.',
+  deviceWalkInLabel: 'Unique · Appareil',
+  staffPortalLink: 'Portail Personnel',
+  citizenAppLink: 'App Citoyens',
+  shareLinksHeading: 'Liens des applications',
+  copyLink: 'Copier le lien',
+  linkCopied: 'Copié',
+  staffSetupTitle: 'Configuration initiale administrateur',
+  staffSetupSubtitle: 'Aucun administrateur configuré. Créez vos identifiants pour ouvrir le portail personnel.',
+  staffLoginTitle: 'Connexion du Personnel',
+  staffLoginSubtitle: 'Réservé au personnel autorisé. Connectez-vous pour accéder aux Guichets, à l’Écran et à la Gestion.',
+  staffUsernameLabel: 'Identifiant',
+  staffPasswordLabel: 'Mot de passe',
+  staffCreateAdminBtn: 'Créer et ouvrir le portail',
+  staffSignInBtn: 'Se connecter',
+  staffOrSso: 'ou continuer avec SSO',
+  staffAccountsHeading: 'Comptes du Personnel',
+  staffAccountsSubtitle: 'Ajoutez ou supprimez les comptes agents et administrateurs.',
+  addStaffUserBtn: 'Ajouter un compte',
+  staffRoleLabel: 'Rôle',
+  staffRoleAdmin: 'Admin',
+  staffRoleAgent: 'Agent',
+  connectFirebaseTitle: 'Connectez votre compte pour synchroniser la file en direct',
+  connectFirebaseBody: 'Liez votre compte Google ou Microsoft vérifié pour gérer les guichets et les tickets dans la base partagée.',
+  removeLabel: 'Supprimer',
+  nextTokenBtn: 'Suivant',
+  skipBtn: 'Passer',
+  passBtn: 'Remettre',
+  cancelTokenBtn: 'Annuler ticket',
+  cancelBtnShort: 'Annuler',
+  allCountersControlsHeading: 'Contrôles par Guichet',
+  allCountersControlsSubtitle: 'Gérez chaque guichet : appeler suivant, mettre en attente, remettre en file ou annuler.',
+  nextWaitingLabel: 'Prochain en attente',
+  connectToControlNotice: 'Connectez votre compte Google ou Microsoft vérifié ci-dessus pour enregistrer les actions.',
+  initCountersFirst: 'Initialisez les 7 guichets pour activer les contrôles.',
+  manageCounterBtn: 'Gérer',
+  passToQueueNotice: 'remis dans la file',
+  skippedToHoldNotice: 'mis en pause',
+  cancelledNotice: 'annulé',
+  viewOnlyLabel: 'Lecture seule',
+  adminAllCountersHint: 'Accès admin — contrôle complet de tous les guichets',
+  setPasswordBtn: 'Définir le mot de passe',
+  passwordNotSet: 'Non défini',
+  accountActive: 'Actif',
+  adminOptionLabel: 'admin (Tous les guichets)',
+  assignedToCounterLabel: 'Guichet attribué',
+  passwordUpdatedNotice: 'Mot de passe mis à jour',
   issuingLabel: 'Délivrance',
   infoLabel: 'Information',
   openCounters: 'Guichets ouverts',
@@ -799,10 +1066,63 @@ const HI: Translations = {
   deptSubtitle: 'पहचान पत्र विभाग',
   navCitizen: 'टोकन लें',
   navCounters: 'काउंटर',
-  navAgent: 'एजेंट डेस्क',
+  navAgent: 'प्रबंधन',
   navDisplay: 'डिस्प्ले स्क्रीन',
   heroTitle: 'पहचान पत्र सेवाएं, बिना लंबी कतार के।',
-  heroBody: 'ओटीपी से सत्यापन करें, सेवा चुनें, और 6 जारी करने वाले काउंटर व सूचना डेस्क पर अपना लाइव टोकन ट्रैक करें।',
+  heroBody: 'बिना साइन-इन के। अपनी सेवा चुनें, QR कोड वाला वन-टाइम टोकन बनाएं, अपने डिवाइस पर सेव करें और लाइव काउंटर स्थिति देखें।',
+  saveToDevice: 'डिवाइस पर सेव करें',
+  savedToDevice: 'इस डिवाइस पर सेव किया गया',
+  passDownloaded: 'QR पास PNG के रूप में सेव हुआ',
+  savedTokensHeading: 'इस डिवाइस पर सेव टोकन',
+  openSavedToken: 'देखें',
+  printToken: 'प्रिंट',
+  oneTimeNotice: 'साइन-इन की आवश्यकता नहीं है। आपका वन-टाइम QR टोकन इस डिवाइस पर अपने आप सेव हो जाता है।',
+  deviceWalkInLabel: 'वन-टाइम · डिवाइस',
+  staffPortalLink: 'स्टाफ पोर्टल',
+  citizenAppLink: 'नागरिक ऐप',
+  shareLinksHeading: 'लिंक किए गए वेब ऐप',
+  copyLink: 'लिंक कॉपी करें',
+  linkCopied: 'कॉपी हो गया',
+  staffSetupTitle: 'प्रारंभिक एडमिन सेटअप',
+  staffSetupSubtitle: 'अभी कोई एडमिन सेट नहीं है। स्टाफ पोर्टल खोलने और सुरक्षित करने के लिए यूज़रनेम और पासवर्ड बनाएं।',
+  staffLoginTitle: 'स्टाफ पोर्टल लॉगिन',
+  staffLoginSubtitle: 'केवल अधिकृत कर्मचारियों के लिए। काउंटर, डिस्प्ले स्क्रीन और काउंटर प्रबंधन देखने के लिए साइन इन करें।',
+  staffUsernameLabel: 'यूज़रनेम',
+  staffPasswordLabel: 'पासवर्ड',
+  staffCreateAdminBtn: 'एडमिन बनाएं और पोर्टल खोलें',
+  staffSignInBtn: 'स्टाफ पोर्टल में लॉगिन करें',
+  staffOrSso: 'या स्टाफ SSO से जारी रखें',
+  staffAccountsHeading: 'स्टाफ लॉगिन खाते',
+  staffAccountsSubtitle: 'कर्मचारियों और एडमिन के लिए लॉगिन खाते बनाएं या हटाएं।',
+  addStaffUserBtn: 'स्टाफ खाता जोड़ें',
+  staffRoleLabel: 'भूमिका',
+  staffRoleAdmin: 'एडमिन',
+  staffRoleAgent: 'कर्मचारी',
+  connectFirebaseTitle: 'लाइव कतार सिंक करने के लिए खाता जोड़ें',
+  connectFirebaseBody: 'आप स्टाफ पोर्टल में लॉग इन हैं। काउंटर लेने और टिकट अपडेट करने के लिए अपना सत्यापित Google या Microsoft खाता लिंक करें।',
+  removeLabel: 'हटाएं',
+  nextTokenBtn: 'अगला टोकन',
+  skipBtn: 'स्किप',
+  passBtn: 'पास',
+  cancelTokenBtn: 'टोकन रद्द',
+  cancelBtnShort: 'रद्द',
+  allCountersControlsHeading: 'काउंटर कतार नियंत्रण',
+  allCountersControlsSubtitle: 'हर काउंटर को सीधे संचालित करें — अगला टोकन बुलाएं, स्किप करें, कतार में पास करें, या रद्द करें।',
+  nextWaitingLabel: 'अगला प्रतीक्षारत',
+  connectToControlNotice: 'कतार में बदलाव सेव करने के लिए ऊपर अपना सत्यापित Google या Microsoft खाता लिंक करें।',
+  initCountersFirst: 'सभी 7 काउंटर शुरू करने के लिए Initialize 7 Counters पर क्लिक करें।',
+  manageCounterBtn: 'प्रबंधन',
+  passToQueueNotice: 'कतार में वापस पास किया गया',
+  skippedToHoldNotice: 'होल्ड पर स्किप किया गया',
+  cancelledNotice: 'रद्द किया गया',
+  viewOnlyLabel: 'केवल देखें',
+  adminAllCountersHint: 'एडमिन एक्सेस — सभी काउंटरों पर पूरा नियंत्रण',
+  setPasswordBtn: 'पासवर्ड सेट करें',
+  passwordNotSet: 'सेट नहीं है',
+  accountActive: 'सक्रिय',
+  adminOptionLabel: 'admin (सभी काउंटर)',
+  assignedToCounterLabel: 'आवंटित काउंटर',
+  passwordUpdatedNotice: 'पासवर्ड अपडेट हुआ',
   issuingLabel: 'आईडी जारी करना',
   infoLabel: 'सूचना डेस्क',
   openCounters: 'खुले काउंटर',
